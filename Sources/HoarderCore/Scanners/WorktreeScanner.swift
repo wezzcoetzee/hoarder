@@ -18,7 +18,9 @@ enum WorktreeScanner {
         let dirty: Bool
         let merged: Bool
         let pushed: Bool
-        let tip: Date?
+        /// The later of the branch tip's commit and the worktree's own HEAD changing (made, checked
+        /// out, committed in). The tip alone would date a worktree made today from an old main as old.
+        let lastActive: Date?
         /// Untracked paths, relative to the worktree, that `ignoredUntracked` says are not changes.
         var noise: [String] = []
     }
@@ -91,7 +93,7 @@ enum WorktreeScanner {
     static func classify(
         _ worktree: Worktree, staleAfterDays: Int, rules: InUseRules = InUseRules(), now: Date = .now
     ) -> (Verdict, String) {
-        let age = worktree.tip.map { days(since: $0, now: now) } ?? 0
+        let age = worktree.lastActive.map { days(since: $0, now: now) } ?? 0
         if !worktree.present && !worktree.entry.locked {
             return (.reclaimable, "orphan: directory gone, registration left")
         }
@@ -150,13 +152,18 @@ enum WorktreeScanner {
                         }
                     let tip = TimeInterval(log.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
                         .map(Date.init(timeIntervalSince1970:))
+                    // HEAD is rewritten when the worktree is made or switches branch, its log on every
+                    // move (when reflogs are on, which bare repos turn off).
+                    let ownGitDir = present ? Git.gitDir(forDotGit: entry.path + "/.git") : nil
+                    let moved = ownGitDir.map { dir in ["HEAD", "logs/HEAD"].compactMap { modificationDate(dir + "/" + $0) } } ?? []
                     let pushed =
                         if let branch = entry.branch {
                             await git(gitDir, "show-ref", "-q", "--verify", "refs/remotes/origin/\(branch)").ok
                         } else { false }
                     return Worktree(
                         repo: repo, gitDir: gitDir, entry: entry, present: present, dirty: dirty,
-                        merged: entry.branch.map(merged.contains) ?? false, pushed: pushed, tip: tip, noise: noise)
+                        merged: entry.branch.map(merged.contains) ?? false, pushed: pushed,
+                        lastActive: ([tip].compactMap { $0 } + moved).max(), noise: noise)
                 }
             }
             return await group.reduce(into: []) { $0.append($1) }
@@ -194,7 +201,7 @@ enum WorktreeScanner {
                 : worktree.dirty ? "Deletes the uncommitted changes; not undoable" : nil
         return Finding(
             category: .worktree, title: "\(worktree.repo) · \(worktree.entry.branch ?? "detached")",
-            detail: detail, paths: [worktree.entry.path], bytes: bytes, lastActivity: worktree.tip,
+            detail: detail, paths: [worktree.entry.path], bytes: bytes, lastActivity: worktree.lastActive,
             verdict: verdict, cleanup: removeCommand(worktree), warning: warning)
     }
 
@@ -217,7 +224,7 @@ enum WorktreeScanner {
         return Finding(
             category: .worktree, title: "\(first.repo) · \(count)",
             detail: "folders gone, tidies git's list", paths: orphans.map(\.entry.path).sorted(),
-            bytes: 0, lastActivity: orphans.compactMap(\.tip).max(), verdict: .reclaimable,
+            bytes: 0, lastActivity: orphans.compactMap(\.lastActive).max(), verdict: .reclaimable,
             cleanup: "git --git-dir=\(shellQuote(first.gitDir)) worktree prune")
     }
 }

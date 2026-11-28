@@ -46,6 +46,9 @@ public actor Remote {
     private let build: Build
     private var platform: Platform?
     private var installed: Set<String> = []
+    /// Installs under way, by build id. A scan and a free-space check reach a new build together, and
+    /// both writing the same binary at once would break each other's copy.
+    private var installing: [String: Task<Failure?, Never>] = [:]
 
     private static let releases = "https://github.com/wezzcoetzee/hoarder/releases/download"
     /// Never prompt: a background scan has no one to answer a password or host key question.
@@ -77,9 +80,10 @@ public actor Remote {
     }
 
     /// Runs a finding's cleanup command on the device, in its login shell, as `Hoarder.clean` does here.
-    public func clean(_ command: String) async -> (ok: Bool, output: String) {
+    /// Runs a cleanup. `connectionLost` is ssh's own failure (exit 255): the command may never have run.
+    public func clean(_ command: String) async -> (ok: Bool, output: String, connectionLost: Bool) {
         let output = await ssh(command, includeErrors: true, timeout: 1800)
-        return (output.ok, output.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+        return (output.ok, output.stdout.trimmingCharacters(in: .whitespacesAndNewlines), output.status == 255)
     }
 
     public func detectPlatform() async throws(Failure) -> Platform {
@@ -107,13 +111,34 @@ public actor Remote {
         let (id, bundled) = await self.binary(for: platform)
         let command = (["\"$HOME/.local/share/hoarder/\(id)/hoarder\""] + arguments).joined(separator: " ")
         var output = await ssh(command, timeout: timeout)
-        // 127: the shell found no such file, so this build was never installed there.
-        if output.status == 127, !installed.contains(id) {
-            try await install(id: id, bundled: bundled, platform: platform)
+        // 127: the shell found no such file, so this build was never installed there. Asked again once
+        // it is, which covers a call that got 127 while another call's install was finishing.
+        if output.status == 127 {
+            try await installOnce(id: id, bundled: bundled, platform: platform)
             output = await ssh(command, timeout: timeout)
         }
         guard output.ok else { throw failure(output) }
         return output.stdout
+    }
+
+    /// Joins an install already under way instead of starting a second one. A failed one is forgotten,
+    /// so the next call tries again.
+    private func installOnce(id: String, bundled: URL?, platform: Platform) async throws(Failure) {
+        guard !installed.contains(id) else { return }
+        let task =
+            installing[id]
+            ?? Task {
+                do throws(Failure) {
+                    try await install(id: id, bundled: bundled, platform: platform)
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+        installing[id] = task
+        let failure = await task.value
+        installing[id] = nil
+        if let failure { throw failure }
     }
 
     /// The install folder's name and the bundled binary, if any. A bundled binary's name carries its
@@ -127,20 +152,25 @@ public actor Remote {
         return ("\(version)-\(hash)", bundled)
     }
 
-    /// Writes the binary to a temporary name and renames it, so a cut connection never leaves half a
-    /// binary in place, then removes the folders of older builds.
+    /// Writes the binary to a temporary name, checks it all arrived, and renames it, so a cut connection
+    /// never leaves half a binary in place, then removes the folders of older builds.
     private func install(id: String, bundled: URL?, platform: Platform) async throws(Failure) {
         let root = "\"$HOME/.local/share/hoarder\""
         let folder = "\"$HOME/.local/share/hoarder/\(id)\""
-        let fetch =
-            if bundled != nil {
-                "cat > \(folder)/hoarder.part"
-            } else {
-                "curl -fsSL \(shellQuote("\(Self.releases)/v\(build.version)/hoarder-\(platform.os)-\(platform.arch)")) -o \(folder)/hoarder.part"
+        let part = "\(folder)/hoarder.part"
+        let fetch: String
+        if let bundled {
+            guard let size = try? bundled.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                throw Failure(message: "Could not copy hoarder onto \(host)")
             }
+            // A cut upload ends cat with the same EOF as a finished one, so the size is what tells them apart.
+            fetch = "cat > \(part); test $(wc -c < \(part)) -eq \(size)"
+        } else {
+            // curl -f already fails on a short or refused download.
+            fetch = "curl -fsSL \(shellQuote("\(Self.releases)/v\(build.version)/hoarder-\(platform.os)-\(platform.arch)")) -o \(part)"
+        }
         let script = [
-            "set -e", "mkdir -p \(folder)", fetch, "chmod +x \(folder)/hoarder.part",
-            "mv \(folder)/hoarder.part \(folder)/hoarder",
+            "set -e", "mkdir -p \(folder)", fetch, "chmod +x \(part)", "mv \(part) \(folder)/hoarder",
             "for old in \(root)/*; do [ \"$old\" = \(folder) ] || rm -rf \"$old\"; done",
         ].joined(separator: "; ")
         let output = await ssh(script, includeErrors: bundled == nil, input: bundled, timeout: 300)
@@ -176,13 +206,17 @@ public actor Remote {
         let line =
             text.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        // ssh's banner for a changed key comes before its last line, and the usual fix would refuse.
+        if text.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+            return "\(host)'s host key changed; if you expect that, run: ssh-keygen -R \(host)"
+        }
         let known: [(String, String)] = [
-            ("Host key verification failed", "Host key not trusted, run ssh \(host) once to accept it"),
-            ("Permission denied", "SSH refused the login to \(host)"),
-            ("Could not resolve hostname", "No device named \(host)"),
-            ("timed out", "\(host) is unreachable"),
-            ("No route to host", "\(host) is unreachable"),
-            ("Connection refused", "\(host) refused SSH"),
+            ("Host key verification failed", "Host key not trusted; to accept it, run: ssh \(host)"),
+            ("Permission denied", "SSH refused the login; to see why, run: ssh \(host)"),
+            ("Could not resolve hostname", "No device named \(host) on the tailnet or in ~/.ssh/config; if the name is wrong, remove it and add the right one"),
+            ("timed out", "Did not answer; check it is awake and on the tailnet"),
+            ("No route to host", "Did not answer; check it is awake and on the tailnet"),
+            ("Connection refused", "\(host) refused SSH; turn on its SSH server (Remote Login on a Mac)"),
         ]
         if let match = known.first(where: { line.contains($0.0) }) { return match.1 }
         if output.status == -1 { return "Could not run ssh" }

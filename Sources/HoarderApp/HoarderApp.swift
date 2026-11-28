@@ -49,15 +49,21 @@ struct MenuBarLabel: View {
 
     private var local: Machine { monitor.local }
 
+    /// A host name's first part; an IP address stays whole.
+    private static func shortName(_ name: String) -> String {
+        name.allSatisfy { $0.isNumber || $0 == "." || $0 == ":" } ? name : String(name.prefix { $0 != "." })
+    }
+
     var body: some View {
-        let free = local.disk.map { gigabytes($0.free, unit: "G") } ?? "–"
-        // One low device is named, so the menu bar says which without opening the popover; a long
-        // name gives way in the middle to keep the label short.
+        let free = local.disk.map { gigabytes($0.free, compact: true) } ?? "–"
+        // One low device is named, so the menu bar says which without opening the popover. A dotted
+        // host keeps its first part (build-east-1, not build-e…le.com, whose tail every host shares);
+        // a long name then gives way in the middle to keep the label short.
         let low = monitor.lowDevices
         let text =
             switch low.count {
             case 0: free
-            case 1: "\(free) · \(middleTruncated(low[0].name, to: 14)) low"
+            case 1: "\(free) · \(middleTruncated(Self.shortName(low[0].name), to: 14)) low"
             case let count: "\(free) · \(count) low"
             }
         Group {

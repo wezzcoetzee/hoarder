@@ -4,7 +4,8 @@ import Foundation
 public struct Config: Codable, Sendable {
     /// Searched for git repos, their worktrees, and node_modules.
     public var projectRoots = ["~/Development", "~/.t3/worktrees", "~/.codex/worktrees", "~/.cursor/worktrees"]
-    /// A clean, unmerged worktree whose branch tip is older than this is flagged for review.
+    /// A worktree is active, and kept, until its branch tip and its own HEAD are both older than this;
+    /// after that a clean one is reclaimable if merged and flagged for review if not.
     public var staleWorktreeDays = 14
     /// node_modules in a project untouched for this long is reclaimable.
     public var idleNodeModulesDays = 30
@@ -41,10 +42,18 @@ public struct Config: Codable, Sendable {
 
     /// Keys in a config file that Config does not know, such as a misspelling, which decoding ignores.
     public static func unknownKeys(in data: Data) -> [String] {
-        guard let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let known = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as? [String: Any]
-        else { return [] }
-        return file.keys.filter { known[$0] == nil }.sorted()
+        guard let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return file.keys.filter { !knownKeys.contains($0) }.sorted()
+    }
+
+    /// The known key an unknown one differs from only in case ("alertBelowGb" for "alertBelowGB").
+    public static func suggestion(for key: String) -> String? {
+        knownKeys.first { $0.caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    private static var knownKeys: Set<String> {
+        let known = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config()))) as? [String: Any]
+        return Set((known ?? [:]).keys)
     }
 
     /// Writes the settings that differ from the defaults, so the file stays short and a changed default

@@ -34,15 +34,16 @@ enum NodeModulesScanner {
         }
     }
 
-    /// Nearest ancestor holding a `.git`, or the folder's parent when there is none.
-    private static func projectRoot(of nodeModules: String, stoppingAt roots: [String]) -> String {
+    /// Nearest ancestor holding a `.git`, up to and including the scan root (which may be the repo
+    /// itself), or the folder's parent when there is none.
+    static func projectRoot(of nodeModules: String, stoppingAt roots: [String]) -> String {
         let parent = (nodeModules as NSString).deletingLastPathComponent
         var directory = parent
-        while !roots.contains(directory), directory != "/" {
+        while true {
             if exists(directory + "/.git") { return directory }
+            if roots.contains(directory) || directory == "/" { return parent }
             directory = (directory as NSString).deletingLastPathComponent
         }
-        return parent
     }
 
     /// The latest of: git HEAD moving (commit, checkout, pull), package.json, or a lockfile changing.

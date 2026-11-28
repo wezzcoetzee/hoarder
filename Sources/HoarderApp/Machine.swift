@@ -28,31 +28,43 @@ final class Machine: Identifiable {
     /// Rows refused since the popover opened. They keep their place in the list until it closes, even
     /// once judged in use, so the row the header points at is where it was.
     private(set) var refused: Set<Finding.ID> = []
+    /// Refused rows that were in use when forced: they stay in their in-use group rather than move out of it.
+    private var refusedInUse: Set<Finding.ID> = []
     /// Refused rows on a device, waiting for its rescan to judge them again.
     private(set) var rechecking: Set<Finding.ID> = []
     /// The Clean safe run in progress, for the header's checklist; nil when none is.
     private(set) var batch: Batch?
+    /// The last clean lost its ssh connection, so it may never have run.
+    private var connectionDropped = false
     /// Scanners finished in the scan running now, for the first scan's progress line. This Mac only.
     private(set) var scanned: Set<HoarderCore.Category> = []
     /// The section order when the first clean since the popover opened started; see `sectionOrder`.
     private var frozenSections: [HoarderCore.Category]?
     /// "Cleaned X, 2.1 GB" after a clean succeeds, until the popover closes.
     private(set) var lastCleaned: String?
-    /// "1 cleanup not done, see Worktrees" after a clean fails, until the popover closes.
+    /// The last Clean safe left rows not done, so its outcome line is not the green of a full run.
+    private(set) var lastCleanedPartly = false
+    /// "Not cleaned: Homebrew downloads" after a clean fails, until the popover closes.
     private(set) var lastFailed: String?
-    private var lastFailedID: Finding.ID?
+    /// The first refused row, which the header's line opens.
+    private(set) var lastFailedID: Finding.ID?
     /// Docker prunes free space inside a VM disk on macOS, and on the disk itself on Linux.
     var dockerInVM: Bool { platform.map { $0.os == "darwin" } ?? true }
     /// Learned on the first scan or connection test; this Mac's is known up front.
     private(set) var platform: Remote.Platform?
     /// Why the device could not be reached, or its scan not read. The last report stays shown.
     var problem: String? { connectionProblem ?? scanProblem }
+    /// SSH does not answer. A scan can also fail on a device that answers (a report it cannot read, an
+    /// install that failed); that device still shows its free space, and its commands still run.
+    var isUnreachable: Bool { connectionProblem != nil }
     private var connectionProblem: String?
     private var scanProblem: String?
     /// Cleaned while a scan was running, so that scan's result does not bring the rows back.
     private var cleanedDuringScan: Set<Finding.ID> = []
     /// When the last scan started, so a device that keeps failing is retried on schedule, not every minute.
     private var lastScanStart: Date?
+    /// A scan was asked for while one ran (an In use rule changed); it runs when that one ends.
+    private var rescanQueued = false
     private var checkingDisk = false
 
     static let localID = "local"
@@ -89,9 +101,10 @@ final class Machine: Identifiable {
         preview host: String?, report: Report?, disk: DiskSpace?, config: Config, alertState: AlertState,
         scanning: Bool, cleaning: [Finding.ID: String], failures: [Finding.ID: String], lastCleaned: String?,
         lastFailed: String?, problem: String?, platform: Remote.Platform? = nil, batch: Batch? = nil,
-        scanned: Set<HoarderCore.Category> = []
+        scanned: Set<HoarderCore.Category> = [], frozenSections: [HoarderCore.Category]? = nil
     ) {
         self.batch = batch
+        self.frozenSections = frozenSections
         self.scanned = scanned
         id = host ?? Self.localID
         name = host.map(Self.displayName) ?? "This Mac"
@@ -105,6 +118,8 @@ final class Machine: Identifiable {
         self.cleaning = cleaning
         self.failures = failures.mapValues { Failure(reason: describeFailure($0), output: $0) }
         refused = Set(failures.keys)
+        // A failure on a row the report holds in use was a forced clean, made from its in-use group.
+        refusedInUse = Set(failures.keys.filter { id in report?.findings.first { $0.id == id }?.verdict == .keep })
         self.lastCleaned = lastCleaned
         self.lastFailed = lastFailed
         connectionProblem = problem
@@ -125,6 +140,8 @@ final class Machine: Identifiable {
     }
 
     /// What Settings' Test connection runs: the same platform and free-space calls a scan starts with.
+    /// A test that gets through also retires the last scan's problem and scans again, so a device fixed
+    /// by hand (a host key accepted, a binary installed) shows its list straight away.
     func testConnection() async {
         guard let remote else { return await refreshDisk() }
         do {
@@ -134,6 +151,9 @@ final class Machine: Identifiable {
             return
         }
         await refreshDisk()
+        guard connectionProblem == nil, scanProblem != nil || report == nil else { return }
+        scanProblem = nil
+        await scan()
     }
 
     var alertBelowGB: Int { config.alertBelowGB(for: device) }
@@ -156,16 +176,23 @@ final class Machine: Identifiable {
         lastScanStart = .now
         cleanedDuringScan = []
         scanned = []
+        // Rows refused once this scan is under way were judged before the refusal; they wait for the next.
+        let judging = rechecking
         let fresh: Report
         if let remote {
             do {
                 platform = try await remote.detectPlatform()
+                // Free space first: installing the binary and the scan itself can take minutes, and
+                // the device should show it answered as soon as it has.
+                await refreshDisk()
                 fresh = try await remote.scan(roots: device?.projectRoots)
                 connectionProblem = nil
                 scanProblem = nil
             } catch {
                 scanProblem = error.message
-                scanning = false
+                endScan(judging: judging)
+                // Tells a device that stopped answering from one whose scan failed.
+                await refreshDisk()
                 return
             }
         } else {
@@ -183,12 +210,26 @@ final class Machine: Identifiable {
         failures = failures.filter { cleanable.contains($0.key) }
         if let id = lastFailedID, lastFailed != nil, !cleanable.contains(id) {
             let now = current.findings.first { $0.id == id }
-            lastFailed = now.map { "Not cleaned: \($0.fullName), now in use: \($0.detail)" }
+            lastFailed = now.map { "Not cleaned: \($0.shortName), now in use: \($0.detail)" }
         }
-        rechecking = []
         frozenSections = nil
-        scanning = false
+        endScan(judging: judging)
         await refreshDisk()
+    }
+
+    /// A row refused mid-scan asked for a scan that could not start, so it gets the next one now.
+    private func endScan(judging: Set<Finding.ID>) {
+        rechecking.subtract(judging)
+        scanning = false
+        if !rechecking.isEmpty || rescanQueued {
+            rescanQueued = false
+            Task { await scan() }
+        }
+    }
+
+    /// Scans now, or once the scan running ends, so a changed rule shows without waiting for the hour.
+    func scanSoon() {
+        if scanning { rescanQueued = true } else { Task { await scan() } }
     }
 
     /// Sections with the most that is safe to clean come first, so the top section is where to start.
@@ -201,7 +242,7 @@ final class Machine: Identifiable {
         return frozenSections.filter(fresh.contains) + fresh.filter { !frozenSections.contains($0) }
     }
 
-    private static func rankedSections(_ report: Report) -> [HoarderCore.Category] {
+    static func rankedSections(_ report: Report) -> [HoarderCore.Category] {
         HoarderCore.Category.allCases
             .filter { category in report.findings.contains { $0.category == category } }
             .map { ($0, report.total(.reclaimable, in: $0), report.total(.review, in: $0)) }
@@ -209,8 +250,26 @@ final class Machine: Identifiable {
             .map(\.0)
     }
 
+    /// What Clean safe runs, in the ledger's order: rows that free space on this disk first, Docker's
+    /// in-VM prunes last. A row that failed is left out until a scan judges it again, so Clean safe never
+    /// repeats a known failure; its own panel still offers Try again.
     var safeToClean: [Finding] {
-        report?.findings.filter { $0.verdict == .reclaimable && $0.cleanup != nil } ?? []
+        Self.cleanOrder(report?.findings.filter { failures[$0.id] == nil } ?? [], dockerInVM: dockerInVM)
+    }
+
+    /// The runnable safe rows of `rows`, Docker's in-VM prunes last. The snapshot's batch uses it too.
+    nonisolated static func cleanOrder(_ rows: [Finding], dockerInVM: Bool) -> [Finding] {
+        let rows = rows.filter { $0.verdict == .reclaimable && $0.cleanup != nil }
+        let insideDocker = { (row: Finding) in dockerInVM && row.category == .docker }
+        return rows.filter { !insideDocker($0) } + rows.filter(insideDocker)
+    }
+
+    /// What Clean safe would free, with Docker's in-VM share apart; failed rows are not counted.
+    var safeTotals: (onDisk: Int64, insideDocker: Int64) {
+        guard let report else { return (0, 0) }
+        let pending = report.findings.filter { failures[$0.id] != nil }.reduce(report) { $0.removing($1) }
+        let insideDocker = dockerInVM ? pending.total(.reclaimable, in: .docker) : 0
+        return (pending.total(.reclaimable) - insideDocker, insideDocker)
     }
 
     /// Cleans every safe row in turn rather than at once, so a worktree and the node_modules inside it
@@ -219,13 +278,16 @@ final class Machine: Identifiable {
     /// leave a mess.
     func cleanSafe() async {
         let rows = safeToClean
-        guard batch == nil, !rows.isEmpty else { return }
+        guard batch == nil, !rows.isEmpty, !isUnreachable else { return }
         batch = Batch(items: rows.map { Batch.Item(finding: $0) })
         var cleaned = 0
         var freed: Int64 = 0
+        var freedInDocker: Int64 = 0
         var stoppedAfter: Int?
+        var lostDevice = false
+        var dropped = false
         for (index, row) in rows.enumerated() {
-            if batch?.stopping == true {
+            if batch?.stopping == true || lostDevice {
                 stoppedAfter = index
                 break
             }
@@ -235,22 +297,56 @@ final class Machine: Identifiable {
                 cleaned += 1
                 continue
             }
+            // A scan that landed since Run may have judged the row again. Only the command that was
+            // listed runs, so a worktree that picked up changes never gets a --force nobody saw.
+            guard finding.verdict == .reclaimable, finding.cleanup == row.cleanup else {
+                batch?.items[index].status = .notDone
+                failures[finding.id] = Failure(reason: "it changed since Clean safe started; open it to see why", output: "")
+                refused.insert(finding.id)
+                lastFailedID = finding.id
+                lastFailed = refusalSummary
+                continue
+            }
             batch?.items[index].status = .cleaning
             let done = await clean(finding)
-            batch?.items[index].status = done ? .done : .notDone
+            // A dropped connection stops the run: every row left would drop too, and this one may never
+            // have run, so it goes back to waiting rather than "not done".
+            dropped = connectionDropped
+            batch?.items[index].status = done ? .done : dropped ? .pending : .notDone
             if done {
                 cleaned += 1
-                freed += finding.bytes
+                if finding.category == .docker && dockerInVM { freedInDocker += finding.bytes } else { freed += finding.bytes }
             }
+            // A device that stopped answering would fail every row left, each after a timeout.
+            lostDevice = dropped || (remote != nil && connectionProblem != nil)
         }
         batch = nil
         // One row keeps that row's own line.
         guard rows.count > 1 else { return }
+        let amount = Self.freedAmount(freed, insideDocker: freedInDocker)
         let message =
-            stoppedAfter.map { "Stopped after \($0) of \(rows.count), \(formatBytes(freed)) cleaned" }
-            ?? "Cleaned \(cleaned) of \(rows.count), \(formatBytes(freed))"
+            if dropped {
+                "Cleaned \(cleaned) of \(rows.count), then the connection to \(name) dropped"
+            } else if lostDevice {
+                "Cleaned \(cleaned) of \(rows.count), then \(name) stopped answering"
+            } else if let stoppedAfter {
+                "Stopped after \(stoppedAfter) of \(rows.count), cleaned \(amount)"
+            } else {
+                cleaned == rows.count
+                    ? "Cleaned all \(cleaned), \(amount)" : "Cleaned \(cleaned) of \(rows.count), \(amount)"
+            }
         lastCleaned = message
+        lastCleanedPartly = cleaned < rows.count
+        // One announcement for the run: the rows' own would queue up and talk over each other.
         AccessibilityNotification.Announcement(message).post()
+    }
+
+    /// "25.5 GB, plus 19.4 GB inside Docker's disk": what the Mac got back, with Docker's VM share apart,
+    /// as the header's sum lists it.
+    nonisolated static func freedAmount(_ freed: Int64, insideDocker: Int64) -> String {
+        guard insideDocker > 0 else { return formatBytes(freed) }
+        let docker = "\(formatBytes(insideDocker)) inside Docker's disk"
+        return freed > 0 ? "\(formatBytes(freed)), plus \(docker)" : docker
     }
 
     func stopCleanSafe() {
@@ -261,33 +357,50 @@ final class Machine: Identifiable {
     func clean(_ finding: Finding) async -> Bool {
         guard cleaning[finding.id] == nil else { return false }
         if frozenSections == nil, let report { frozenSections = Self.rankedSections(report) }
-        cleaning[finding.id] = finding.fullName
+        cleaning[finding.id] = finding.shortName
         failures[finding.id] = nil
-        let result =
-            if let remote, let command = finding.cleanup {
-                await remote.clean(command)
-            } else {
-                await Hoarder.clean(finding)
-            }
+        let result: (ok: Bool, output: String, connectionLost: Bool)
+        if let remote, let command = finding.cleanup {
+            result = await remote.clean(command)
+        } else {
+            let local = await Hoarder.clean(finding)
+            result = (local.ok, local.output, false)
+        }
         cleaning[finding.id] = nil
+        connectionDropped = result.connectionLost
         var done = result.ok
-        if result.ok {
+        if result.connectionLost {
+            // ssh itself failed, so the row may never have run: not its failure. The disk check that
+            // follows marks the device unreachable if it is gone; if it still answers, this grey line
+            // says why nothing changed. Clean safe says it in its own outcome.
+            if batch == nil {
+                let message = "Connection dropped, \(finding.shortName) may not have run"
+                lastCleaned = message
+                lastCleanedPartly = true
+                AccessibilityNotification.Announcement(message).post()
+            }
+        } else if result.ok {
             // In a VM, Docker frees space inside its disk; the host gets it back only after the VM trims.
             let size = formatBytes(finding.bytes)
             finish(
                 finding,
                 saying: finding.bytes == 0
-                    ? "Cleaned \(finding.fullName)"
+                    ? "Cleaned \(finding.shortName)"
                     : finding.category == .docker && dockerInVM
-                        ? "Cleaned \(finding.fullName): \(size) freed inside Docker's disk"
-                        : "Cleaned \(finding.fullName), \(size)")
+                        ? "Cleaned \(finding.shortName): \(size) freed inside Docker's disk"
+                        : "Cleaned \(finding.shortName), \(size)")
         } else {
-            let failure = Failure(reason: describeFailure(result.output), output: result.output)
+            // The last lines say what went wrong; a root-owned folder can print thousands before them.
+            let tail = result.output.split(separator: "\n", omittingEmptySubsequences: false).suffix(20)
+            let failure = Failure(reason: describeFailure(result.output), output: tail.joined(separator: "\n"))
             failures[finding.id] = failure
             refused.insert(finding.id)
+            if finding.verdict == .keep { refusedInUse.insert(finding.id) }
             lastFailedID = finding.id
             done = await recheck(finding)
-            if !done { AccessibilityNotification.Announcement("\(finding.fullName) not cleaned: \(failure.reason)").post() }
+            if !done && batch == nil {
+                AccessibilityNotification.Announcement("\(finding.fullName) not cleaned: \(failure.reason)").post()
+            }
         }
         lastFailed = refusalSummary
         await refreshDisk()
@@ -299,8 +412,10 @@ final class Machine: Identifiable {
         if scanning { cleanedDuringScan.insert(finding.id) }
         failures[finding.id] = nil
         refused.remove(finding.id)
+        refusedInUse.remove(finding.id)
         lastCleaned = message
-        AccessibilityNotification.Announcement(message).post()
+        lastCleanedPartly = false
+        if batch == nil { AccessibilityNotification.Announcement(message).post() }
     }
 
     /// git refuses a worktree that changed since the scan. On this Mac that worktree is read again at
@@ -316,7 +431,7 @@ final class Machine: Identifiable {
         }
         switch await Hoarder.recheck(finding, config: config) {
         case .gone:
-            finish(finding, saying: "Already gone: \(finding.fullName)")
+            finish(finding, saying: "Already gone: \(finding.shortName)")
             return true
         case .judged(let fresh):
             report = report?.replacing(fresh)
@@ -326,20 +441,40 @@ final class Machine: Identifiable {
         return false
     }
 
-    /// "1 cleanup not done, see Worktrees", while refused rows are in view.
+    /// "Not cleaned: storefront · feat/x", or "3 cleanups not done, show the first", while
+    /// refused rows are in view. The header's line opens the first of them.
     private var refusalSummary: String? {
         let rows = report?.findings.filter { refused.contains($0.id) && failures[$0.id] != nil } ?? []
         guard let first = rows.first else { return nil }
-        let count = rows.count == 1 ? "1 cleanup" : "\(rows.count) cleanups"
-        let place = rows.allSatisfy { $0.category == first.category } ? first.category.label : "their rows"
-        return "\(count) not done, see \(place)"
+        return rows.count == 1
+            ? "Not cleaned: \(middleTruncated(first.shortName, to: 48))"
+            : "\(rows.count) cleanups not done, show the first"
+    }
+
+    /// Why the Clean safe checklist is missing rows: "Left out: Homebrew downloads, its last clean
+    /// failed", or "Left out: 3 that failed last time". Nil when nothing safe is held back.
+    var leftOutSummary: String? {
+        let rows = Self.cleanOrder(report?.findings ?? [], dockerInVM: dockerInVM).filter { failures[$0.id] != nil }
+        guard let first = rows.first else { return nil }
+        return rows.count == 1
+            ? "Left out: \(middleTruncated(first.shortName, to: 40)), its last clean failed"
+            : "Left out: \(rows.count) that failed last time"
+    }
+
+    /// Whether a row is listed with the rows to act on rather than in its section's in-use group. A refused
+    /// row keeps that place even once judged in use, so the row the header points at is where it was; one
+    /// forced while in use stays in the group it was opened from.
+    func isListed(_ row: Finding) -> Bool {
+        row.verdict != .keep || refused.contains(row.id) && !refusedInUse.contains(row.id)
     }
 
     /// The outcome lines have been seen once the popover closes, and refused rows rejoin their group.
     func dismissCleaned() {
         lastCleaned = nil
+        lastCleanedPartly = false
         lastFailed = nil
         refused = []
+        refusedInUse = []
         frozenSections = nil
     }
 
@@ -391,6 +526,37 @@ final class Machine: Identifiable {
 
     private func saveAlertState() {
         UserDefaults.standard.set(try? JSONEncoder().encode(alertState), forKey: Self.alertStateKey(id: id))
+    }
+}
+
+extension Machine {
+    /// The free figure the device strip and the Settings sidebar show, or in a word why there is none.
+    /// An unreachable device says so rather than showing a last figure in red, which reads as critical.
+    var shortStatus: String {
+        if isUnreachable { return "unreachable" }
+        if batch != nil { return "cleaning" }
+        guard let disk else { return scanning ? "connecting" : "checking" }
+        return gigabytes(disk.free)
+    }
+
+    /// The status with its state in words ("8.0 GB, low"), for menus and VoiceOver, where color alone
+    /// would carry it.
+    /// While Clean safe runs it keeps the free figure the user is waiting on: "cleaning, 8.0 GB, low".
+    var statusInWords: String {
+        guard !isUnreachable, let disk else { return shortStatus }
+        let state = isCritical ? "critical" : isLow ? "low" : nil
+        let figure = batch == nil ? nil : gigabytes(disk.free)
+        return [shortStatus, figure, state].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Red when unreachable or critical, green while Clean safe runs (as "cleaning" is in the rows),
+    /// amber when low, dim otherwise: one rule for every place a machine's status shows. The headline
+    /// and menu bar keep the low colour during a run.
+    var statusColor: Color {
+        if isUnreachable { return Theme.red }
+        if batch != nil { return Theme.green }
+        if isCritical { return Theme.red }
+        return isLow ? Theme.amber : Theme.dim
     }
 }
 

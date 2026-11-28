@@ -56,8 +56,10 @@ enum CacheScanner {
         Known(title: "uv cache", path: "~/.cache/uv", verdict: .review, detail: regenerable, cleanup: "uv cache clean"),
         Known(
             title: "Claude Code transcripts", path: "~/.claude/projects", verdict: .review,
-            detail: "or set cleanupPeriodDays in ~/.claude/settings.json", cleanup: "rm -rf ~/.claude/projects",
-            warning: "Deletes every Claude Code session; /resume loses them"),
+            // Each project folder also holds Claude Code's auto-memory, which is not a transcript.
+            detail: "old sessions; cleanupPeriodDays caps them",
+            cleanup: "find ~/.claude/projects -mindepth 2 -maxdepth 2 ! -name memory -exec rm -rf {} +",
+            warning: "Deletes every Claude Code session; /resume loses them. Memory stays"),
         Known(
             title: "Codex sessions", path: "~/.codex/sessions", verdict: .review, detail: "old session logs",
             cleanup: "rm -rf ~/.codex/sessions", warning: "Deletes every Codex session; resume loses them"),

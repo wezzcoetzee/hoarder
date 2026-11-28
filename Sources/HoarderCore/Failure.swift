@@ -20,14 +20,14 @@ public func describeFailure(_ output: String) -> String {
         ("cannot connect to the docker daemon", KnownState.dockerNotRunning),
         // A build (or gopls) writing into a cache while it is deleted: most of it is gone, the rest
         // goes on a second run.
-        ("directory not empty", "something wrote to it while cleaning; run again"),
+        ("directory not empty", "something wrote to it while cleaning; try again"),
     ]
     if let (_, reason) = known.first(where: { text.contains($0.0) }) { return reason }
     // zsh says "zsh:1: command not found: pnpm", bash "bash: pnpm: command not found". zsh's is tried
     // first, since bash's pattern would also match it and take "zsh:1" for the command.
     if let command = output.firstMatch(of: /command not found: (\S+)/)?.1 ?? output.firstMatch(of: /(\S+): command not found/)?.1 {
         // Cleanups run in a login shell (zsh -lc, or the device's), so that is the PATH that was searched.
-        return "\(command) is not on the login shell's PATH"
+        return "\(command) is not on the login shell's PATH; add its folder to PATH in your shell profile"
     }
     let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
     guard var line = lines.last(where: { !$0.isEmpty }) else { return "exited with an error" }
