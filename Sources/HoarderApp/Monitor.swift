@@ -15,7 +15,24 @@ final class Monitor {
     private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
     /// Shown in the header. Kept apart, because config is re-read every minute and must not wipe a
     /// login error.
-    private(set) var configError: String?
+    /// Why config.json could not be read, or a warning about it (unknown keys).
+    private(set) var loadError: String?
+    /// Why the last save failed; kept until a save succeeds, since the minute's reload would hide it.
+    private var saveError: String?
+    /// What is wrong with config.json, for the popover header and Settings.
+    var configError: String? { saveError ?? loadError }
+    /// config.json parsed at least once since launch, so a broken file falls back to those settings.
+    private var everLoaded = false
+    /// What applies while config.json has a problem: the settings in use when it does not parse, the
+    /// key left out when it only has an unknown one. A save error says it all itself.
+    var configFallback: String? {
+        if configInvalid {
+            return everLoaded ? "Using the last settings that loaded until it is fixed" : "Using defaults until it is fixed"
+        }
+        return saveError == nil && loadError != nil ? "Ignored until it is fixed" : nil
+    }
+    /// The page Settings opens on when the popover asks (a device's page, In use), then cleared.
+    var settingsTarget: SettingsView.Page?
     /// config.json does not parse, so Settings stays read-only rather than overwrite the hand edit.
     private(set) var configInvalid = false
     private(set) var loginError: String?
@@ -33,21 +50,42 @@ final class Monitor {
         loadConfig()
         Task { await watchDisk() }
         Task { await scanOnSchedule() }
+        Task { await reloadOnReturn() }
+    }
+
+    /// A hand edit to config.json counts as soon as the user comes back from the editor, not at the
+    /// next minute's read, so a fixed file unlocks Settings at once.
+    private func reloadOnReturn() async {
+        for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
+            loadConfig()
+        }
     }
 
     /// A still monitor for `--snapshot`: shows the given machines, never scans, alerts or cleans.
-    init(preview machines: [Machine], selected: Machine.ID, config: Config, notificationsOff: Bool) {
+    init(
+        preview machines: [Machine], selected: Machine.ID, config: Config, notificationsOff: Bool,
+        configError: String? = nil, configInvalid: Bool = false
+    ) {
         self.machines = machines
         self.config = config
         self.notificationsOff = notificationsOff
+        loadError = configError
+        self.configInvalid = configInvalid
         selectedID = selected
     }
 
     var local: Machine { machines[0] }
     var selected: Machine { machines.first { $0.id == selectedID } ?? local }
     /// Other devices under their limit, which the menu bar names (one) or counts (more) beside this
-    /// Mac's free space.
-    var lowDevices: [Machine] { machines.dropFirst().filter(\.isLow) }
+    /// Mac's free space. Only devices that answer: an unreachable one's figure is out of date.
+    var lowDevices: [Machine] { machines.dropFirst().filter { !$0.isUnreachable && $0.isLow } }
+
+    /// The popover reopens on what the menu bar names: the one low device while This Mac is fine,
+    /// otherwise This Mac. A machine mid Clean safe stays shown, so its Stop is still in reach.
+    func selectWhatTheMenuBarNames() {
+        guard selected.batch == nil else { return }
+        selectedID = !local.isLow && lowDevices.count == 1 ? lowDevices[0].id : Machine.localID
+    }
 
     func scan() async {
         loadConfig()
@@ -70,15 +108,23 @@ final class Monitor {
 
     /// Every Settings control goes through here: it writes config.json and applies it at once.
     func updateConfig(_ change: (inout Config) -> Void) {
+        // The file as it is now, so a hand edit since the last minute's read is not written over.
+        loadConfig()
         guard !configInvalid else { return }
         var next = config
         change(&next)
         do {
             try next.save()
+            saveError = nil
             loadConfig()
         } catch {
-            configError = "Could not save config.json: \(error.localizedDescription)"
+            saveError = "Could not save config.json: \(error.localizedDescription)"
         }
+    }
+
+    /// An In use rule changed: This Mac is judged again now rather than at the next hourly scan.
+    func rulesChanged() {
+        local.scanSoon()
     }
 
     /// An empty folder list means the device uses its own config, so it is not stored as `[]`.
@@ -90,14 +136,27 @@ final class Monitor {
         }
     }
 
-    /// Takes a name or a pasted URL such as `https://box.tail1234.ts.net/`, keeping only the host.
-    func addDevice(_ input: String) {
+    /// Adds a device and scans it. Takes a name or a pasted URL such as `https://box.tail1234.ts.net/`,
+    /// keeping only the host. Returns why it was not added, for Settings to show under the field.
+    @discardableResult
+    func addDevice(_ input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespaces)
         let host = URL(string: trimmed).flatMap { $0.scheme != nil ? $0.host() : nil } ?? trimmed
-        guard !host.isEmpty, !host.hasPrefix("-"), !config.devices.contains(where: { $0.host == host }) else { return }
-        updateConfig { $0.devices.append(Device(host: host)) }
+        guard !configInvalid else { return "Fix config.json first" }
+        guard !host.isEmpty else { return "Type a host name" }
+        guard host != Machine.localID else { return "\"\(host)\" is This Mac's name; use another" }
+        guard Self.canWatch(host) else { return "Not a host name" }
+        guard !config.devices.contains(where: { $0.host == host }) else { return "Already added" }
+        // "homeserver" and "homeserver.tail1234.ts.net" are one device shown under one name.
+        if let twin = config.devices.first(where: { Machine.displayName($0.host) == Machine.displayName(host) }) {
+            return "Already added as \(twin.host)"
+        }
+        updateConfig { config in
+            if !config.devices.contains(where: { $0.host == host }) { config.devices.append(Device(host: host)) }
+        }
         // Scanned now rather than on the next minute's tick, so Settings shows its status right away.
         if let machine = machines.first(where: { $0.id == host }) { Task { await machine.scan() } }
+        return nil
     }
 
     func removeDevice(_ host: String) {
@@ -109,7 +168,7 @@ final class Monitor {
             try Config.writeDefaultsIfMissing()
             NSWorkspace.shared.open(Config.fileURL)
         } catch {
-            configError = "Could not create \(Config.fileURL.path): \(error.localizedDescription)"
+            saveError = "Could not create \(Config.fileURL.path): \(error.localizedDescription)"
         }
     }
 
@@ -136,13 +195,16 @@ final class Monitor {
         do {
             config = try Config.load()
             let unknown = (try? Data(contentsOf: Config.fileURL)).map(Config.unknownKeys) ?? []
-            configError =
+            everLoaded = true
+            loadError =
                 unknown.isEmpty
                 ? nil
-                : "config.json: unknown \(unknown.count == 1 ? "key" : "keys") \(unknown.joined(separator: ", "))"
+                : "config.json: "
+                    + unknown.map { key in Config.suggestion(for: key).map { "\(key) should be \($0)" } ?? "unknown key \(key)" }
+                    .joined(separator: ", ")
             configInvalid = false
         } catch {
-            configError = Self.describe(error) + ", using defaults"
+            loadError = Self.describe(error)
             configInvalid = true
         }
         syncMachines()
@@ -152,7 +214,7 @@ final class Monitor {
     /// the next tick, removed ones go.
     private func syncMachines() {
         var seen: Set<String> = []
-        let devices = config.devices.filter { !$0.host.isEmpty && !$0.host.hasPrefix("-") && seen.insert($0.host).inserted }
+        let devices = config.devices.filter { Self.canWatch($0.host) && seen.insert($0.host).inserted }
         let existing = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, $0) })
         machines =
             [local]
@@ -165,17 +227,38 @@ final class Monitor {
         if !machines.contains(where: { $0.id == selectedID }) { selectedID = Machine.localID }
     }
 
+    /// A host ssh can take as a name, not an option, that is not This Mac's own id: a device called
+    /// "local" would share it and take This Mac's place.
+    private static func canWatch(_ host: String) -> Bool {
+        !host.isEmpty && !host.hasPrefix("-") && host != Machine.localID
+            && !host.contains { $0.isWhitespace || $0 == "/" }
+    }
+
     /// A config error in the words of the file, not of Swift's decoder.
     private static func describe(_ error: Error) -> String {
-        let key = { (context: DecodingError.Context) in context.codingPath.map(\.stringValue).joined(separator: ".") }
+        let key = { (context: DecodingError.Context) in Self.inWords(context.codingPath) }
         switch error {
         case DecodingError.typeMismatch(let type, let context):
-            return "config.json: \(key(context)) should be \(kind(type))"
+            return "config.json has an error: \(key(context)) should be \(kind(type))"
         case DecodingError.dataCorrupted(let context) where !context.codingPath.isEmpty:
-            return "config.json: \(key(context)) has a bad value"
+            return "config.json has an error: \(key(context)) has a bad value"
+        case DecodingError.dataCorrupted(let context):
+            // Foundation says where: "Unexpected character … around line 12, column 3."
+            let detail = (context.underlyingError as NSError?)?.userInfo[NSDebugDescriptionErrorKey] as? String
+            let line = detail?.firstMatch(of: /line (\d+)/).map { " near line \($0.1)" } ?? ""
+            return "config.json is not valid JSON" + line
         default:
             return "config.json is not valid JSON"
         }
+    }
+
+    /// A key path in words: "devices.0.host" reads "device 1's host", since nobody counts from 0.
+    private static func inWords(_ path: [CodingKey]) -> String {
+        guard path.count >= 2, path[0].stringValue == "devices", let index = path[1].intValue else {
+            return path.map(\.stringValue).joined(separator: ".")
+        }
+        let rest = path.dropFirst(2).map(\.stringValue).joined(separator: ".")
+        return "device \(index + 1)" + (rest.isEmpty ? "" : "'s \(rest)")
     }
 
     private static func kind(_ type: Any.Type) -> String {

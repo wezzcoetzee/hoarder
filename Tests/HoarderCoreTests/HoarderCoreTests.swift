@@ -39,7 +39,7 @@ func classifiesWorktrees(
     let now = Date.now
     let worktree = WorktreeScanner.Worktree(
         repo: "r", gitDir: "/r/.git", entry: .init(path: "/wt", branch: "b", locked: locked), present: present,
-        dirty: dirty, merged: merged, pushed: pushed, tip: now.addingTimeInterval(-Double(age) * 86_400))
+        dirty: dirty, merged: merged, pushed: pushed, lastActive: now.addingTimeInterval(-Double(age) * 86_400))
     #expect(WorktreeScanner.classify(worktree, staleAfterDays: 14, now: now).0 == expected)
 }
 
@@ -54,7 +54,7 @@ func classifiesWorktrees(
 func forcesWorktreeRemovalOnlyPastWhatTheScanSaw(present: Bool, locked: Bool, dirty: Bool, expected: String?) {
     let worktree = WorktreeScanner.Worktree(
         repo: "r", gitDir: "/r/.git", entry: .init(path: "/wt", branch: "b", locked: locked), present: present,
-        dirty: dirty, merged: false, pushed: false, tip: nil)
+        dirty: dirty, merged: false, pushed: false, lastActive: nil)
     #expect(WorktreeScanner.removeCommand(worktree) == expected.map { "git --git-dir='/r/.git' " + $0 })
 }
 
@@ -106,7 +106,7 @@ func judgesVolumesByOwner(name: String, links: String, verdict: Verdict, command
     rules.liveBuilderCache = .reclaimable
     let worktree = WorktreeScanner.Worktree(
         repo: "r", gitDir: "/r/.git", entry: .init(path: "/wt", branch: "b"), present: true, dirty: true,
-        merged: true, pushed: true, tip: .distantPast)
+        merged: true, pushed: true, lastActive: .distantPast)
     #expect(WorktreeScanner.classify(worktree, staleAfterDays: 14, rules: rules).0 == .review)
     let mounted = DockerScanner.classify(
         .init(name: "postgres-data", size: "3GB", links: "1"), builderNodes: [:], containers: containers, rules: rules)
@@ -130,7 +130,7 @@ func judgesVolumesByOwner(name: String, links: String, verdict: Verdict, command
 
     let worktree = WorktreeScanner.Worktree(
         repo: "r", gitDir: "/r/.git", entry: .init(path: "/wt", branch: "b"), present: true, dirty: false,
-        merged: true, pushed: true, tip: nil, noise: [".DS_Store", ".claude/"])
+        merged: true, pushed: true, lastActive: nil, noise: [".DS_Store", ".claude/"])
     #expect(
         WorktreeScanner.removeCommand(worktree)
             == "rm -rf '/wt/.DS_Store' '/wt/.claude/' && git --git-dir='/r/.git' worktree remove '/wt'")
@@ -169,12 +169,12 @@ private func finding(_ path: String, _ bytes: Int64) -> Finding {
         "fatal: '/Users/dev/.worktrees/a' contains modified or untracked files, use --force to delete it",
         "it has uncommitted changes now"
     ),
-    ("zsh:1: command not found: pnpm", "pnpm is not on the login shell's PATH"),
-    ("bash: pnpm: command not found", "pnpm is not on the login shell's PATH"),
+    ("zsh:1: command not found: pnpm", "pnpm is not on the login shell's PATH; add its folder to PATH in your shell profile"),
+    ("bash: pnpm: command not found", "pnpm is not on the login shell's PATH; add its folder to PATH in your shell profile"),
     ("rm: /home/dev/.cache/go-build/0a: Permission denied\n", "rm: ~/.cache/go-build/0a: Permission denied"),
     (
         "go: unlinkat /Users/dev/Library/Caches/go-build/00: directory not empty",
-        "something wrote to it while cleaning; run again"
+        "something wrote to it while cleaning; try again"
     ),
     ("", "exited with an error"),
 ])
@@ -182,25 +182,38 @@ func describesFailuresInPlainWords(output: String, expected: String) {
     #expect(describeFailure(output) == expected)
 }
 
+/// A new folder in the temporary one, by its real path: rows carry the paths git prints, which are real
+/// paths, and macOS's temporary folder is behind /var.
+private func temporaryFolder() throws -> String {
+    let made = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
+    return realpath(made, nil).map { pointer in
+        defer { free(pointer) }
+        return String(cString: pointer)
+    } ?? made
+}
+
+/// `<base>/repo` with one commit on main, committed at `date` when given, and a worktree of a new
+/// branch `feature` at `<base>/wt`.
+private func repoWithWorktree(in base: String, committedAt date: String? = nil) async throws -> (repo: String, worktree: String) {
+    let repo = base + "/repo", worktree = base + "/wt"
+    try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+    let commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]
+    for arguments in [
+        ["init", "-q", "-b", "main"], commit, ["worktree", "add", "-q", worktree, "-b", "feature"],
+    ] {
+        let environment = arguments == commit ? date.map { ["GIT_COMMITTER_DATE=\($0)"] } ?? [] : []
+        #expect(await Shell.run("env", environment + ["git", "-C", repo] + arguments, includeErrors: true).ok)
+    }
+    return (repo, worktree)
+}
+
 /// The refusal case end to end, against a real repo: a merged worktree that an agent touched after the
 /// scan comes back kept, with the --force command, and one whose folder went is gone.
 @Test func recheckingARefusedWorktreeJudgesItAgain() async throws {
-    let made = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
-    try FileManager.default.createDirectory(atPath: made + "/repo", withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: made) }
-    // Rows carry the paths git prints, which are real paths; macOS's temporary folder is behind /var.
-    let base =
-        realpath(made, nil).map { pointer in
-            defer { free(pointer) }
-            return String(cString: pointer)
-        } ?? made
-    let repo = base + "/repo", worktree = base + "/wt"
-    for arguments in [
-        ["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"],
-        ["worktree", "add", "-q", worktree, "-b", "feature"],
-    ] {
-        #expect(await Shell.run("git", ["-C", repo] + arguments, includeErrors: true).ok)
-    }
+    let base = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    let (_, worktree) = try await repoWithWorktree(in: base)
     try "edit".write(toFile: worktree + "/notes.txt", atomically: true, encoding: .utf8)
     let scanned = Finding(
         category: .worktree, title: "repo · feature", detail: "merged, 20d old", paths: [worktree],
@@ -219,6 +232,35 @@ func describesFailuresInPlainWords(output: String, expected: String) {
         Issue.record("expected a removed folder to be gone")
         return
     }
+}
+
+/// A worktree an agent made just now from a main last committed to years ago counts as merged, but it
+/// is active: dating it by the tip alone would put it in Clean safe while the agent sets it up.
+@Test func datesAWorktreeByItsOwnHeadAsWellAsItsTip() async throws {
+    let base = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    let (_, worktree) = try await repoWithWorktree(in: base, committedAt: "2020-01-01T00:00:00Z")
+    let scanned = Finding(
+        category: .worktree, title: "repo · feature", detail: "", paths: [worktree], bytes: 0, lastActivity: nil,
+        verdict: .reclaimable, cleanup: nil)
+    guard case .judged(let fresh) = await Hoarder.recheck(scanned, config: Config()) else {
+        Issue.record("expected the worktree to be judged")
+        return
+    }
+    #expect(fresh.verdict == .keep && fresh.detail == "active, 0d old")
+}
+
+/// When the scan root is the repo itself, a workspace package's node_modules still belongs to the repo.
+@Test func groupsNodeModulesByTheRepoEvenWhenItIsTheScanRoot() throws {
+    let base = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    let package = base + "/packages/a"
+    for folder in [base + "/.git", package + "/node_modules"] {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+    #expect(NodeModulesScanner.projectRoot(of: package + "/node_modules", stoppingAt: [base]) == base)
+    try FileManager.default.removeItem(atPath: base + "/.git")
+    #expect(NodeModulesScanner.projectRoot(of: package + "/node_modules", stoppingAt: [base]) == package)
 }
 
 @Test func alertsOncePerDipAndAgainAfterSnooze() {
@@ -257,10 +299,16 @@ func describesFailuresInPlainWords(output: String, expected: String) {
     let file = Data(#"{"alertBelowGB": 30, "alertBelowGb": 20, "projectRoot": []}"#.utf8)
     #expect(Config.unknownKeys(in: file) == ["alertBelowGb", "projectRoot"])
     #expect(Config.unknownKeys(in: Data("not json".utf8)).isEmpty)
+    #expect(Config.suggestion(for: "alertBelowGb") == "alertBelowGB")
+    #expect(Config.suggestion(for: "projectRoot") == nil)
 }
 
 @Test(arguments: [
-    (255, "wezz@box: Permission denied (publickey).\n", "SSH refused the login to box"),
+    (255, "wezz@box: Permission denied (publickey).\n", "SSH refused the login; to see why, run: ssh box"),
+    (
+        255, "@@@\nWARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n@@@\nHost key verification failed.\n",
+        "box's host key changed; if you expect that, run: ssh-keygen -R box"
+    ),
     (1, "warning: noise\nCould not read free space\n", "box: Could not read free space"),
     (2, "", "box: exited with status 2"),
 ])
@@ -307,4 +355,17 @@ func describesSSHFailuresInWordsThatSayWhatToDo(status: Int32, stderr: String, e
     #expect(inUse.keys.sorted() == ["caches", "lockedWorktrees"])
     #expect(inUse["caches"] as? [String: String] == ["Go modules": "keep"])
     #expect(try JSONDecoder().decode(Config.self, from: Data(contentsOf: url)).inUse == config.inUse)
+}
+
+/// Sizes switch unit where the figure would otherwise grow a digit, so a column of sizes keeps its width.
+@Test(arguments: [
+    (Int64(0), "0 MB"),
+    (Int64(400_000), "< 1 MB"),
+    (Int64(999_600_000), "1.0 GB"),
+    (Int64(999_940_000_000), "999.9 GB"),
+    (Int64(999_960_000_000), "1.0 TB"),
+    (Int64(2_108_200_000_000), "2.1 TB"),
+])
+func formatsSizesInOneColumnWidth(bytes: Int64, expected: String) {
+    #expect(formatBytes(bytes) == expected)
 }

@@ -48,6 +48,12 @@ enum Snapshot {
         /// Shows the whole list instead of capping it at the popover's scroll height.
         var full: Bool?
         var devices: [DeviceState]?
+        /// What is wrong with config.json. It does not parse (Settings read-only) unless `configInvalid` is
+        /// false, as for an unknown key or a failed save.
+        var configError: String?
+        var configInvalid: Bool?
+        /// The machine shown: a device's host. This Mac when absent.
+        var selected: String?
         /// Renders the Settings window instead: "general", "inUse", "local", or a device's host.
         var settings: String?
     }
@@ -56,13 +62,13 @@ enum Snapshot {
     static func render(report path: String, to output: String, state statePath: String?) throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        var report = path == "none" ? nil : try decoder.decode(Report.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let fullReport = path == "none" ? nil : try decoder.decode(Report.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        var report = fullReport
         let state = try statePath.map { try JSONDecoder().decode(State.self, from: Data(contentsOf: URL(fileURLWithPath: $0))) } ?? State()
 
         let batch = state.batchDone.map { done in
             var batch = Batch(
-                items: (report?.findings ?? []).filter { $0.verdict == .reclaimable && $0.cleanup != nil }
-                    .map { Batch.Item(finding: $0) })
+                items: Machine.cleanOrder(report?.findings ?? [], dockerInVM: true).map { Batch.Item(finding: $0) })
             for index in batch.items.indices where index <= done {
                 batch.items[index].status = index < done ? .done : .cleaning
                 if index < done { report = report?.removing(batch.items[index].finding) }
@@ -70,6 +76,8 @@ enum Snapshot {
             return batch
         }
         let cleaning = state.cleaning ?? batch?.items.first { $0.status == .cleaning }?.id
+        // As in a real run, sections hold the order they had before the first row was cleaned.
+        let frozenSections = batch == nil ? nil : fullReport.map(Machine.rankedSections)
 
         var config = Config()
         config.alertBelowGB = state.alertBelowGB ?? config.alertBelowGB
@@ -83,7 +91,7 @@ enum Snapshot {
             scanning: state.scanning ?? false, cleaning: cleaningNames(cleaning, in: report),
             failures: state.failures ?? [:], lastCleaned: state.lastCleaned,
             lastFailed: state.lastFailed, problem: nil, batch: batch,
-            scanned: Set(state.scanned ?? []))
+            scanned: Set(state.scanned ?? []), frozenSections: frozenSections)
         let devices = (state.devices ?? []).map { device in
             let disk = device.freeGB.map { DiskSpace(free: Int64($0 * 1e9), total: 226_000_000_000) }
             let limit = device.alertBelowGB ?? config.alertBelowGB
@@ -96,8 +104,9 @@ enum Snapshot {
             return machine
         }
         let monitor = Monitor(
-            preview: [local] + devices, selected: Machine.localID, config: config,
-            notificationsOff: state.notificationsOff ?? false)
+            preview: [local] + devices, selected: state.selected ?? Machine.localID, config: config,
+            notificationsOff: state.notificationsOff ?? false, configError: state.configError,
+            configInvalid: state.configInvalid ?? (state.configError != nil))
 
         _ = NSApplication.shared
         if let page = state.settings {
@@ -141,7 +150,7 @@ enum Snapshot {
 
     private static func cleaningNames(_ id: Finding.ID?, in report: Report?) -> [Finding.ID: String] {
         guard let id, let finding = report?.findings.first(where: { $0.id == id }) else { return [:] }
-        return [id: finding.fullName]
+        return [id: finding.shortName]
     }
 
     /// Lays the view out twice with the run loop turning in between, so measured sizes settle.

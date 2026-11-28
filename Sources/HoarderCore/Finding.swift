@@ -101,11 +101,14 @@ public extension Report {
     }
 }
 
-/// One format for every size: whole MB under 1 GB, otherwise GB to one decimal, so a column of sizes lines up.
+/// One format for every size: whole MB under 1 GB, GB to one decimal under 1000 GB, then TB to one
+/// decimal, so a column of sizes lines up.
 public func formatBytes(_ bytes: Int64) -> String {
     let megabytes = (Double(bytes) / 1e6).rounded()
     if bytes > 0 && megabytes < 1 { return "< 1 MB" }
-    return megabytes < 1000 ? "\(Int(megabytes)) MB" : String(format: "%.1f GB", Double(bytes) / 1e9)
+    if megabytes < 1000 { return "\(Int(megabytes)) MB" }
+    let gigabytes = Double(bytes) / 1e9
+    return gigabytes < 999.95 ? String(format: "%.1f GB", gigabytes) : String(format: "%.1f TB", gigabytes / 1000)
 }
 
 /// "a", "a and b", "a, b and c".

@@ -26,9 +26,10 @@ enum DockerScanner {
         "Build Cache": Prune(
             title: "Build cache", verdict: .reclaimable, command: "docker builder prune -f",
             why: "rebuilt on next build"),
+        // A stopped container's own files can be work, such as a database run without a volume.
         "Containers": Prune(
-            title: "Stopped containers", verdict: .reclaimable, command: "docker container prune -f",
-            why: "files go, images stay"),
+            title: "Stopped containers", verdict: .review, command: "docker container prune -f",
+            why: "their files go, images and volumes stay"),
         "Images": Prune(
             title: "Unused images", verdict: .review, command: "docker image prune -a -f",
             why: "re-pulled on demand"),

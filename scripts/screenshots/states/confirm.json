@@ -11,7 +11,7 @@
     },
     {
       "host": "mac-mini",
-      "problem": "Host key not trusted, run ssh mac-mini once to accept it"
+      "problem": "Host key not trusted; to accept it, run: ssh mac-mini"
     }
   ]
 }
