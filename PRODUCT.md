@@ -37,7 +37,7 @@ What a generic disk cleaner cannot truthfully claim:
 ## Capabilities and Constraints
 
 - Verdicts: **reclaimable** (nothing lost by deleting now), **review** (probably dead weight, look first), **keep** (in use; cleanable, never suggested). These three words and their meanings are fixed product terminology.
-- Clean safe runs every reclaimable row's command one at a time, after confirmation.
+- Clean safe runs every reclaimable row's command one at a time, after confirmation. Its checklist can widen the scope to Safe + review (remembered), which adds the review rows whose command loses nothing; the button then reads Clean all. A row with a warning is never part of it.
 - Rows with no command (Docker VM disk, T3 Code data, tmpfs `/tmp`) only show where they are. A mounted Docker volume's command removes its container too.
 - Free space is the `df` figure, not Finder's (which counts purgeable space).
 - Not notarized; first launch needs Open Anyway or clearing quarantine.

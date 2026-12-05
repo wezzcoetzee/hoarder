@@ -118,6 +118,17 @@ func judgesVolumesByOwner(name: String, links: String, verdict: Verdict, command
     #expect(cache?.verdict == .reclaimable)
 }
 
+/// Including review adds the review rows that lose nothing; a review row with a warning never joins.
+@Test func cleanSafeTakesReviewRowsOnlyWhenTheyLoseNothing() {
+    let builder = DockerScanner.classify(
+        .init(name: "buildx_buildkit_gone0_state", size: "3GB", links: "0"), builderNodes: [:], containers: [])
+    let database = DockerScanner.classify(.init(name: "pgdata", size: "3GB", links: "0"), builderNodes: [:], containers: [])
+    #expect(builder?.verdict == .review && database?.verdict == .review && database?.warning != nil)
+    #expect(builder?.inCleanSafe(includingReview: false) == false)
+    #expect(builder?.inCleanSafe(includingReview: true) == true)
+    #expect(database?.inCleanSafe(includingReview: true) == false)
+}
+
 @Test func untrackedNoiseIsNotAChangeAndGoesBeforeTheRemove() {
     let porcelain = ["?? .DS_Store", "?? .claude/", "?? docs/.DS_Store"].map { $0 + "\0" }.joined()
     let ignoring = [".DS_Store", ".claude/"]
