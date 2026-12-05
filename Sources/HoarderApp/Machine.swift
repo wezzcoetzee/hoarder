@@ -253,13 +253,17 @@ final class Machine: Identifiable {
     /// What Clean safe runs, in the ledger's order: rows that free space on this disk first, Docker's
     /// in-VM prunes last. A row that failed is left out until a scan judges it again, so Clean safe never
     /// repeats a known failure; its own panel still offers Try again.
-    var safeToClean: [Finding] {
-        Self.cleanOrder(report?.findings.filter { failures[$0.id] == nil } ?? [], dockerInVM: dockerInVM)
+    func toClean(includingReview: Bool) -> [Finding] {
+        Self.cleanOrder(
+            report?.findings.filter { failures[$0.id] == nil } ?? [], dockerInVM: dockerInVM,
+            includingReview: includingReview)
     }
 
-    /// The runnable safe rows of `rows`, Docker's in-VM prunes last. The snapshot's batch uses it too.
-    nonisolated static func cleanOrder(_ rows: [Finding], dockerInVM: Bool) -> [Finding] {
-        let rows = rows.filter { $0.verdict == .reclaimable && $0.cleanup != nil }
+    var safeToClean: [Finding] { toClean(includingReview: false) }
+
+    /// The rows of `rows` Clean safe runs, Docker's in-VM prunes last. The snapshot's batch uses it too.
+    nonisolated static func cleanOrder(_ rows: [Finding], dockerInVM: Bool, includingReview: Bool = false) -> [Finding] {
+        let rows = rows.filter { $0.inCleanSafe(includingReview: includingReview) }
         let insideDocker = { (row: Finding) in dockerInVM && row.category == .docker }
         return rows.filter { !insideDocker($0) } + rows.filter(insideDocker)
     }
@@ -272,12 +276,12 @@ final class Machine: Identifiable {
         return (pending.total(.reclaimable) - insideDocker, insideDocker)
     }
 
-    /// Cleans every safe row in turn rather than at once, so a worktree and the node_modules inside it
-    /// never race. A row an earlier clean took with it (nested node_modules) counts as done. Stop takes
-    /// effect between rows: the running command finishes, since killing git or docker halfway could
-    /// leave a mess.
-    func cleanSafe() async {
-        let rows = safeToClean
+    /// Cleans every safe row (and, `includingReview`, every review row that loses nothing) in turn rather
+    /// than at once, so a worktree and the node_modules inside it never race. A row an earlier clean took
+    /// with it (nested node_modules) counts as done. Stop takes effect between rows: the running command
+    /// finishes, since killing git or docker halfway could leave a mess.
+    func cleanSafe(includingReview: Bool) async {
+        let rows = toClean(includingReview: includingReview)
         guard batch == nil, !rows.isEmpty, !isUnreachable else { return }
         batch = Batch(items: rows.map { Batch.Item(finding: $0) })
         var cleaned = 0
@@ -298,8 +302,9 @@ final class Machine: Identifiable {
                 continue
             }
             // A scan that landed since Run may have judged the row again. Only the command that was
-            // listed runs, so a worktree that picked up changes never gets a --force nobody saw.
-            guard finding.verdict == .reclaimable, finding.cleanup == row.cleanup else {
+            // listed runs, under the verdict it was listed with, so a worktree that picked up changes never
+            // gets a --force nobody saw.
+            guard finding.verdict == row.verdict, finding.cleanup == row.cleanup, finding.warning == row.warning else {
                 batch?.items[index].status = .notDone
                 failures[finding.id] = Failure(reason: "it changed since Clean safe started; open it to see why", output: "")
                 refused.insert(finding.id)
@@ -452,13 +457,24 @@ final class Machine: Identifiable {
     }
 
     /// Why the Clean safe checklist is missing rows: "Left out: Homebrew downloads, its last clean
-    /// failed", or "Left out: 3 that failed last time". Nil when nothing safe is held back.
-    var leftOutSummary: String? {
-        let rows = Self.cleanOrder(report?.findings ?? [], dockerInVM: dockerInVM).filter { failures[$0.id] != nil }
-        guard let first = rows.first else { return nil }
-        return rows.count == 1
-            ? "Left out: \(middleTruncated(first.shortName, to: 40)), its last clean failed"
-            : "Left out: \(rows.count) that failed last time"
+    /// failed", or "Left out: 3 that failed last time"; with review included, the review rows that lose
+    /// data. Nil when nothing is held back.
+    func leftOutSummary(includingReview: Bool) -> String? {
+        let findings = report?.findings ?? []
+        let failed = Self.cleanOrder(findings, dockerInVM: dockerInVM, includingReview: includingReview)
+            .filter { failures[$0.id] != nil }
+        if let first = failed.first {
+            return failed.count == 1
+                ? "Left out: \(middleTruncated(first.shortName, to: 40)), its last clean failed"
+                : "Left out: \(failed.count) that failed last time"
+        }
+        // Review rows whose command loses data stay with their own Run, so including review never takes them.
+        guard includingReview else { return nil }
+        let losing = findings.filter { $0.verdict == .review && $0.cleanup != nil && $0.warning != nil }
+        guard let first = losing.first else { return nil }
+        return losing.count == 1
+            ? "Left out: \(middleTruncated(first.shortName, to: 40)), it loses data; run it from its row"
+            : "Left out: \(losing.count) that lose data; run each from its row"
     }
 
     /// Whether a row is listed with the rows to act on rather than in its section's in-use group. A refused

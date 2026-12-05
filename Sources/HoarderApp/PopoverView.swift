@@ -271,9 +271,10 @@ struct PopoverView: View {
             guard note.object as? NSWindow === window else { return }
             keyboardFocus = true
         }
-        // A scan that changes what Clean safe would run closes the checklist, as it does a row's panel:
-        // what it lists is no longer what Run does. A scan that changes nothing there leaves it open.
-        .onChange(of: machine.safeToClean.map(\.id)) {
+        // A scan that changes what Clean safe could run closes the checklist, as it does a row's panel:
+        // what it lists is no longer what Run does. A scan that changes nothing there leaves it open, and
+        // so does switching its scope, since both scopes come out of this one list.
+        .onChange(of: machine.toClean(includingReview: true).map(\.id)) {
             guard confirmingSafe else { return }
             confirmingSafe = false
             AccessibilityNotification.Announcement("Clean safe closed: a scan changed the list").post()
@@ -547,14 +548,15 @@ struct PopoverView: View {
     @ViewBuilder
     private var safeChecklist: some View {
         let batch = machine.batch
-        let pending = checklistPending ? machine.safeToClean.map { Batch.Item(finding: $0) } : []
+        let pending = checklistPending ? toClean.map { Batch.Item(finding: $0) } : []
         let items = batch?.items ?? pending
         let withCommands = showingCommands
         let spacing = checklistSpacing
         let capped = checklistHeight > Self.checklistCap
         if !items.isEmpty {
             Theme.line.frame(height: 1).padding(.top, 4).padding(.bottom, 1)
-            if checklistPending, let leftOut = machine.leftOutSummary {
+            if checklistPending && offersScope { scopePicker }
+            if checklistPending, let leftOut = machine.leftOutSummary(includingReview: includesReview) {
                 Text(leftOut)
                     .foregroundStyle(Theme.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -664,6 +666,10 @@ struct PopoverView: View {
                 Text(item.finding.title)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    // In the inset's dot column, as in the ledger, so review rows stand apart from safe ones.
+                    .overlay(alignment: .leading) {
+                        Dot(verdict: item.finding.verdict).offset(x: -Self.checklistInset)
+                    }
                     .help(item.finding.fullName)
                     .foregroundStyle(item.status == .done ? Theme.dim : .white)
                     .layoutPriority(1)
@@ -698,8 +704,44 @@ struct PopoverView: View {
     /// " on Name" for what runs on another device, so Clean safe names where it acts; This Mac adds nothing.
     private var onDevice: String { machine.host == nil ? "" : " on \(machine.name)" }
 
+    /// Clean safe takes in the review rows that lose nothing: the user picked that scope, or there is
+    /// nothing safe, so review is all it could run.
+    private var includesReview: Bool { monitor.cleanIncludesReview || machine.safeToClean.isEmpty }
+
+    /// What Clean safe runs in its current scope.
+    private var toClean: [Finding] { machine.toClean(includingReview: includesReview) }
+
+    /// Review rows are in what it runs, so it is named Clean all and its words turn amber.
+    private var cleansReview: Bool { toClean.contains { $0.verdict == .review } }
+
+    private var cleanSafeTitle: String { cleansReview ? "Clean all" : "Clean safe" }
+
+    /// The scope is a choice only when both safe rows and review rows that lose nothing are there.
+    private var offersScope: Bool {
+        !machine.safeToClean.isEmpty && machine.toClean(includingReview: true).contains { $0.verdict == .review }
+    }
+
+    /// Safe or Safe + review, at the top of the checklist. The pick is remembered, so Clean safe then Run
+    /// cleans both from then on.
+    private var scopePicker: some View {
+        Picker(
+            "Clean",
+            selection: Binding(get: { monitor.cleanIncludesReview }, set: { monitor.cleanIncludesReview = $0 })
+        ) {
+            Text("Safe").tag(false)
+            Text("Safe + review").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .help("Review rows whose command loses data are never included; run those from their row")
+        .padding(.leading, Self.checklistInset)
+        .padding(.vertical, 2)
+        // ↑ and ↓ scroll entries from the top again, as the list just changed.
+        .onChange(of: monitor.cleanIncludesReview) { checklistEntry = 0 }
+    }
+
     private var canStartCleanSafe: Bool {
-        !confirmingSafe && !machine.safeToClean.isEmpty && machine.cleaning.isEmpty && machine.batch == nil
+        !confirmingSafe && !toClean.isEmpty && machine.cleaning.isEmpty && machine.batch == nil
             && !machine.isUnreachable
     }
 
@@ -713,13 +755,13 @@ struct PopoverView: View {
     @ViewBuilder
     private var cleanSafeButton: some View {
         if canStartCleanSafe {
-            Button("Clean safe", action: startCleanSafe)
+            Button(cleanSafeTitle, action: startCleanSafe)
                 .buttonStyle(TextButtonStyle())
-                .foregroundStyle(Theme.green)
+                .foregroundStyle(cleansReview ? Theme.amber : Theme.green)
                 // ⇧⌘C, then Return: Clean safe without the pointer.
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .help("Lists what it will run first (⇧⌘C)")
-                .accessibilityHint("Lists the \(machine.safeToClean.count) cleanups it will run\(onDevice), then asks. Shift-Command-C")
+                .accessibilityHint("Lists the \(toClean.count) cleanups it will run\(onDevice), then asks. Shift-Command-C")
                 .accessibilityFocused($cleanSafeFocused)
                 .padding(.vertical, -5)
                 .padding(.trailing, -6)
@@ -730,7 +772,7 @@ struct PopoverView: View {
     /// Once running, Stop and how far it has got take exactly their place, so nothing moves.
     @ViewBuilder
     private var cleanSafeConfirm: some View {
-        let count = machine.safeToClean.count
+        let count = toClean.count
         if let batch = machine.batch {
             checklistActions(trailing: "\(min(batch.finished + 1, batch.items.count)) of \(batch.items.count)") {
                 // No Esc: a stray key must never interrupt a run.
@@ -757,13 +799,14 @@ struct PopoverView: View {
                 Button {
                     confirmingSafe = false
                     runPressedAt = .now
-                    Task { await machine.cleanSafe() }
+                    let includingReview = includesReview
+                    Task { await machine.cleanSafe(includingReview: includingReview) }
                 } label: {
                     Text("Run \(Image(systemName: "return"))")
                 }
-                .foregroundStyle(Theme.green)
+                .foregroundStyle(cleansReview ? Theme.amber : Theme.green)
                 .keyboardShortcut(.defaultAction)
-                .accessibilityLabel("Run all \(count) safe cleanups\(onDevice)")
+                .accessibilityLabel("Run all \(count) \(cleansReview ? "" : "safe ")cleanups\(onDevice)")
                 .accessibilityFocused($checklistRunFocused)
                 Button("Cancel") {
                     confirmingSafe = false
@@ -1238,7 +1281,7 @@ struct PopoverView: View {
     /// the next press lands on the stop that took its place or the one above, not back at the top.
     private func move(_ step: Int) -> KeyPress.Result {
         if checklistPending {
-            let items = machine.safeToClean.map { Batch.Item(finding: $0) }
+            let items = toClean.map { Batch.Item(finding: $0) }
             checklistEntry = min(max(checklistEntry + step, 0), lastChecklistEntry(items))
             return .handled
         }
@@ -1360,7 +1403,7 @@ struct PopoverView: View {
             }
             Menu {
                 // The popover's actions with their shortcuts, where a Mac user looks for them.
-                Button("Clean safe…", action: startCleanSafe)
+                Button("\(cleanSafeTitle)…", action: startCleanSafe)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
                     .disabled(!canStartCleanSafe)
                 Button("Rescan", action: rescan)

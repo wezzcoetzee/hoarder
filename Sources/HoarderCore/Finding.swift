@@ -52,6 +52,13 @@ public struct Finding: Codable, Sendable, Identifiable {
     public var warning: String? = nil
 
     public var id: String { "\(category.rawValue):\(paths.first ?? title)" }
+
+    /// Whether Clean safe runs it: every reclaimable row, plus, when the user includes review, the review
+    /// rows whose command loses nothing. A review row with a warning always waits for its own Run.
+    public func inCleanSafe(includingReview: Bool) -> Bool {
+        guard cleanup != nil else { return false }
+        return verdict == .reclaimable || includingReview && verdict == .review && warning == nil
+    }
 }
 
 public struct Report: Codable, Sendable {

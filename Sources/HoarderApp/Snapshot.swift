@@ -29,6 +29,8 @@ enum Snapshot {
         var confirming: Finding.ID?
         /// Clean safe pressed, showing its checklist and Run.
         var confirmingSafe: Bool?
+        /// Clean safe's scope takes in the review rows that lose nothing.
+        var cleanIncludesReview: Bool?
         /// Scanners finished so far, for the first scan's progress line (with `none` as the report).
         var scanned: [HoarderCore.Category]?
         /// Clean safe's checklist opened to show each row's command.
@@ -68,7 +70,9 @@ enum Snapshot {
 
         let batch = state.batchDone.map { done in
             var batch = Batch(
-                items: Machine.cleanOrder(report?.findings ?? [], dockerInVM: true).map { Batch.Item(finding: $0) })
+                items: Machine.cleanOrder(
+                    report?.findings ?? [], dockerInVM: true, includingReview: state.cleanIncludesReview ?? false
+                ).map { Batch.Item(finding: $0) })
             for index in batch.items.indices where index <= done {
                 batch.items[index].status = index < done ? .done : .cleaning
                 if index < done { report = report?.removing(batch.items[index].finding) }
@@ -106,7 +110,8 @@ enum Snapshot {
         let monitor = Monitor(
             preview: [local] + devices, selected: state.selected ?? Machine.localID, config: config,
             notificationsOff: state.notificationsOff ?? false, configError: state.configError,
-            configInvalid: state.configInvalid ?? (state.configError != nil))
+            configInvalid: state.configInvalid ?? (state.configError != nil),
+            cleanIncludesReview: state.cleanIncludesReview ?? false)
 
         _ = NSApplication.shared
         if let page = state.settings {

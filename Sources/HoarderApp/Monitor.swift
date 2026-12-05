@@ -38,6 +38,12 @@ final class Monitor {
     private(set) var loginError: String?
     /// The user turned Hoarder's notifications off, so low-disk alerts cannot arrive.
     private(set) var notificationsOff = false
+    /// Clean safe's scope: also the review rows that lose nothing. Picked in its checklist and kept
+    /// across launches, so it is set once.
+    var cleanIncludesReview = UserDefaults.standard.bool(forKey: Monitor.cleanIncludesReviewKey) {
+        didSet { UserDefaults.standard.set(cleanIncludesReview, forKey: Self.cleanIncludesReviewKey) }
+    }
+    private static let cleanIncludesReviewKey = "cleanIncludesReview"
 
     /// What a device installs: this app's version, and any hoarder binaries bundled beside it.
     private static let build = Remote.Build(
@@ -64,9 +70,11 @@ final class Monitor {
     /// A still monitor for `--snapshot`: shows the given machines, never scans, alerts or cleans.
     init(
         preview machines: [Machine], selected: Machine.ID, config: Config, notificationsOff: Bool,
-        configError: String? = nil, configInvalid: Bool = false
+        configError: String? = nil, configInvalid: Bool = false, cleanIncludesReview: Bool = false
     ) {
         self.machines = machines
+        // Set in init, so it is not saved over the user's own pick.
+        self.cleanIncludesReview = cleanIncludesReview
         self.config = config
         self.notificationsOff = notificationsOff
         loadError = configError
