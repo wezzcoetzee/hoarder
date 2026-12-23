@@ -9,7 +9,7 @@ A macOS menu bar app that watches free disk space and finds what agent coding le
 <img src="docs/store/2-confirm.jpg" alt="See the command before it runs: a merged worktree opened to show its git worktree remove command, Run and Cancel" width="49%">
 </p>
 <p>
-<img src="docs/store/3-clean-safe.jpg" alt="Clean safe, one list then Run: the 11 safe rows it will run with their sizes, Show the 11 commands, Run and Cancel" width="49%">
+<img src="docs/store/3-clean-safe.jpg" alt="Clean safe, one list then Run: a Safe or Safe + review switch, the 11 safe rows it will run with their sizes, Show the 11 commands, Run and Cancel" width="49%">
 <img src="docs/store/4-running.jpg" alt="Watch it work, stop any time: two rows done, one cleaning, the rest waiting, 3 of 11 and Stop after this one" width="49%">
 </p>
 <p>
@@ -96,7 +96,7 @@ That also writes the menu bar label to `/tmp/popover-menubar.png`. Pass `none` i
 ./scripts/screenshots.sh   # regenerate docs/screenshots, then docs/store
 ```
 
-The README images come from `scripts/screenshots/report.json`, a made-up report, so no real paths ship. Each `scripts/screenshots/states/<name>.json` is a state file as above and renders to `docs/screenshots/<name>.png`; add one to add a shot. The script then composes the store shots at the top of this README into `docs/store/` (2880 by 1800, the Mac App Store size): `scripts/store-shots.swift` puts each popover under its own menu bar label on a desktop, beside the headline listed for it in that script. Rerun the script after UI changes. It needs Xcode's toolchain, as the Command Line Tools lack SwiftUI's macro plugin: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./scripts/screenshots.sh` if `xcode-select -p` points at CommandLineTools.
+The README images come from `scripts/screenshots/report.json`, a made-up report, so no real paths ship. Each `scripts/screenshots/states/<name>.json` is a state file as above and renders to `docs/screenshots/<name>.png`; add one to add a shot. The script then composes the store shots at the top of this README into `docs/store/` (2880 by 1800, the Mac App Store size): `scripts/store-shots.swift` puts each popover under its own menu bar label on a desktop, beside the headline listed for it in that script. Rerun the script after UI changes; it renders at 2x whatever the Mac's display. It needs Xcode's toolchain, as the Command Line Tools lack SwiftUI's macro plugin: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./scripts/screenshots.sh` if `xcode-select -p` points at CommandLineTools.
 
 ## Verdicts
 

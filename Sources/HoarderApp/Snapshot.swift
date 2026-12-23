@@ -132,7 +132,7 @@ enum Snapshot {
             expanded: Set(state.expanded ?? []),
             showingKept: Set(state.showingKept ?? []), listCap: state.full == true ? .infinity : 470)
         try write(popover, to: output)
-        let label = MenuBarLabel(monitor: monitor)
+        let label = MenuBarLabel(monitor: monitor, imageScale: 2)
             .padding(.horizontal, 10).frame(height: 24).background(Color(white: 0.16))
         try write(label, to: output.replacingOccurrences(of: ".png", with: "-menubar.png"))
     }
@@ -158,11 +158,16 @@ enum Snapshot {
         return [id: finding.shortName]
     }
 
+    /// Renders at 2x even on a Mac with a 1x display or none.
+    private final class RetinaWindow: NSWindow {
+        override var backingScaleFactor: CGFloat { 2 }
+    }
+
     /// Lays the view out twice with the run loop turning in between, so measured sizes settle.
     @MainActor
     private static func write(_ content: some View, to output: String) throws {
         let view = NSHostingView(rootView: content.environment(\.colorScheme, .dark))
-        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = RetinaWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = view
         for _ in 0..<2 {
@@ -170,7 +175,14 @@ enum Snapshot {
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: .now.addingTimeInterval(0.2))
         }
-        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        let scale = window.backingScaleFactor
+        guard
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale),
+                pixelsHigh: Int(view.bounds.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return }
+        bitmap.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output))
     }
