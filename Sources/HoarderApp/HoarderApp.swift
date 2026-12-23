@@ -45,6 +45,7 @@ struct HoarderApp: App {
 /// menu bar ignores view tints.
 struct MenuBarLabel: View {
     let monitor: Monitor
+    var imageScale = NSScreen.main?.backingScaleFactor ?? 2
     @Environment(\.colorScheme) private var menuBarScheme
 
     private var local: Machine { monitor.local }
@@ -109,7 +110,7 @@ struct MenuBarLabel: View {
 
     private func tinted(_ label: some View, _ color: Color) -> NSImage {
         let renderer = ImageRenderer(content: label.foregroundStyle(color))
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        renderer.scale = imageScale
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = false
         return image
