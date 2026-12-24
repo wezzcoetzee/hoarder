@@ -108,9 +108,9 @@ enum DockerScanner {
                 paths: [path], bytes: sizes[path] ?? 0, lastActivity: nil, verdict: .keep, cleanup: nil)
         }
 
-        async let summary = Shell.run("docker", ["system", "df", "--format", "{{json .}}"])
-        async let volumes = volumeFindings(rules)
-        let output = await summary
+        // Check the daemon with `system df` first so we do not spawn 3 extra docker commands when
+        // Docker is stopped, and do not make the daemon compute `df` and `df -v` simultaneously.
+        let output = await Shell.run("docker", ["system", "df", "--format", "{{json .}}"])
         guard output.ok else { return (disks, !disks.isEmpty) }
         let rows = lines(Row.self, in: output.stdout)
 
@@ -120,7 +120,9 @@ enum DockerScanner {
                 category: .docker, title: prune.title, detail: prune.why,
                 paths: [], bytes: bytes, lastActivity: nil, verdict: prune.verdict, cleanup: prune.command)
         }
-        return (prunable + (await volumes) + disks, false)
+        let hasVolumes = rows.first { $0.type == "Local Volumes" }?.totalCount != "0"
+        let volumes = hasVolumes ? await volumeFindings(rules) : []
+        return (prunable + volumes + disks, false)
     }
 
     /// Volumes are judged one by one rather than with `docker volume prune`: since Docker 23 that skips
@@ -198,7 +200,8 @@ enum DockerScanner {
 
     /// Docker's `{{json .}}` prints one object per line.
     private static func lines<T: Decodable>(_ type: T.Type, in output: String) -> [T] {
-        output.split(separator: "\n").compactMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) }
+        let decoder = JSONDecoder()
+        return output.split(separator: "\n").compactMap { try? decoder.decode(T.self, from: Data($0.utf8)) }
     }
 
     /// Docker prints decimal units ("14.18GB (44%)", "20.48kB", "0B").

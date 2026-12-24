@@ -23,6 +23,14 @@ final class Monitor {
     var configError: String? { saveError ?? loadError }
     /// config.json parsed at least once since launch, so a broken file falls back to those settings.
     private var everLoaded = false
+    /// Last observed file stamp of config.json so the per-minute check skips unchanged files.
+    private var lastConfigStamp: ConfigStamp?
+    private var hasLoadedConfig = false
+
+    private struct ConfigStamp: Equatable {
+        let modified: Date?
+        let size: Int?
+    }
     /// What applies while config.json has a problem: the settings in use when it does not parse, the
     /// key left out when it only has an unknown one. A save error says it all itself.
     var configFallback: String? {
@@ -124,7 +132,7 @@ final class Monitor {
         do {
             try next.save()
             saveError = nil
-            loadConfig()
+            loadConfig(force: true)
         } catch {
             saveError = "Could not save config.json: \(error.localizedDescription)"
         }
@@ -186,7 +194,8 @@ final class Monitor {
         while !Task.isCancelled {
             loadConfig()
             for machine in machines { Task { await machine.refreshDisk() } }
-            notificationsOff = await Notifier.isDenied()
+            let denied = await Notifier.isDenied()
+            if notificationsOff != denied { notificationsOff = denied }
             try? await Task.sleep(for: .seconds(60))
         }
     }
@@ -199,21 +208,31 @@ final class Monitor {
         }
     }
 
-    private func loadConfig() {
+    private func loadConfig(force: Bool = false) {
+        let values = try? Config.fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let stamp = values.map { ConfigStamp(modified: $0.contentModificationDate, size: $0.fileSize) }
+        if !force, hasLoadedConfig, stamp == lastConfigStamp { return }
+        hasLoadedConfig = true
+        lastConfigStamp = stamp
+
+        let data = try? Data(contentsOf: Config.fileURL)
         do {
-            config = try Config.load()
-            let unknown = (try? Data(contentsOf: Config.fileURL)).map(Config.unknownKeys) ?? []
+            let loaded = try data.map { try JSONDecoder().decode(Config.self, from: $0) } ?? Config()
+            if config != loaded { config = loaded }
+            let unknown = data.map(Config.unknownKeys) ?? []
             everLoaded = true
-            loadError =
+            let nextError =
                 unknown.isEmpty
                 ? nil
                 : "config.json: "
                     + unknown.map { key in Config.suggestion(for: key).map { "\(key) should be \($0)" } ?? "unknown key \(key)" }
                     .joined(separator: ", ")
-            configInvalid = false
+            if loadError != nextError { loadError = nextError }
+            if configInvalid { configInvalid = false }
         } catch {
-            loadError = Self.describe(error)
-            configInvalid = true
+            let nextError = Self.describe(error)
+            if loadError != nextError { loadError = nextError }
+            if !configInvalid { configInvalid = true }
         }
         syncMachines()
     }
@@ -224,14 +243,17 @@ final class Monitor {
         var seen: Set<String> = []
         let devices = config.devices.filter { Self.canWatch($0.host) && seen.insert($0.host).inserted }
         let existing = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, $0) })
-        machines =
+        let next =
             [local]
             + devices.map { device in
                 let machine = existing[device.host] ?? Machine(device: device, build: Self.build)
-                machine.device = device
+                if machine.device != device { machine.device = device }
                 return machine
             }
-        machines.forEach { $0.config = config }
+        if next.map(\.id) != machines.map(\.id) { machines = next }
+        for machine in machines where machine.config != config {
+            machine.config = config
+        }
         if !machines.contains(where: { $0.id == selectedID }) { selectedID = Machine.localID }
     }
 

@@ -512,22 +512,25 @@ final class Machine: Identifiable {
             checkingDisk = true
             defer { checkingDisk = false }
             do {
-                disk = try await remote.diskSpace()
-                connectionProblem = nil
+                let latest = try await remote.diskSpace()
+                if disk != latest { disk = latest }
+                if connectionProblem != nil { connectionProblem = nil }
             } catch {
-                connectionProblem = error.message
+                if connectionProblem != error.message { connectionProblem = error.message }
                 return
             }
         } else {
-            disk = DiskSpace.current()
+            let latest = DiskSpace.current()
+            if disk != latest { disk = latest }
         }
         // No alert before the first scan: it would have nothing to suggest, and could fire before
         // notification permission is answered and be spent unseen.
         guard let disk, report != nil else { return }
+        let before = alertState
         if alertState.evaluate(free: disk.free, limit: alertLimitBytes) {
             Notifier.lowDisk(on: self, free: disk.free)
         }
-        saveAlertState()
+        if alertState != before { saveAlertState() }
     }
 
     /// This Mac keeps the key it always had, so updating does not re-arm a snoozed alert.

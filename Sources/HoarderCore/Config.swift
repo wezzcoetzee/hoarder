@@ -1,7 +1,7 @@
 import Foundation
 
 /// Read from `~/.config/hoarder/config.json`. Every key is optional; missing keys use the defaults.
-public struct Config: Codable, Sendable {
+public struct Config: Codable, Sendable, Equatable {
     /// Searched for git repos, their worktrees, and node_modules.
     public var projectRoots = ["~/Development", "~/.t3/worktrees", "~/.codex/worktrees", "~/.cursor/worktrees"]
     /// A worktree is active, and kept, until its branch tip and its own HEAD are both older than this;
@@ -51,10 +51,10 @@ public struct Config: Codable, Sendable {
         knownKeys.first { $0.caseInsensitiveCompare(key) == .orderedSame }
     }
 
-    private static var knownKeys: Set<String> {
+    private static let knownKeys: Set<String> = {
         let known = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Config()))) as? [String: Any]
         return Set((known ?? [:]).keys)
-    }
+    }()
 
     /// Writes the settings that differ from the defaults, so the file stays short and a changed default
     /// still reaches anyone who never touched that setting. Nested groups (`inUse`) are compared key by

@@ -17,7 +17,7 @@ public actor Remote {
     }
 
     /// `uname -sm` of the device, lowercased: "linux", "x86_64".
-    public struct Platform: Sendable, Equatable {
+    public struct Platform: Sendable, Equatable, Hashable {
         public let os: String
         public let arch: String
 
@@ -46,13 +46,25 @@ public actor Remote {
     private let build: Build
     private var platform: Platform?
     private var installed: Set<String> = []
+    /// Cached install folder id and bundled binary per platform so `shasum` runs once, not every minute.
+    private var binaryCache: [Platform: (id: String, bundled: URL?)] = [:]
     /// Installs under way, by build id. A scan and a free-space check reach a new build together, and
     /// both writing the same binary at once would break each other's copy.
     private var installing: [String: Task<Failure?, Never>] = [:]
 
     private static let releases = "https://github.com/wezzcoetzee/hoarder/releases/download"
+    /// Reuse one SSH connection per host across per-minute free-space checks, scans and cleanups.
+    private static let controlPath: String = {
+        let temp = FileManager.default.temporaryDirectory.path
+        // Unix domain sockets are capped at 104 bytes on macOS; `%C` expands to a 40-char hash.
+        if temp.utf8.count < 58 { return (temp as NSString).appendingPathComponent("h-%C") }
+        return "/tmp/hoarder-\(ProcessInfo.processInfo.userName)-%C"
+    }()
     /// Never prompt: a background scan has no one to answer a password or host key question.
-    private static let sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15"]
+    private static let sshOptions = [
+        "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+        "-o", "ControlMaster=auto", "-o", "ControlPath=\(controlPath)", "-o", "ControlPersist=120",
+    ]
 
     public init(host: String, build: Build) {
         self.host = host
@@ -72,7 +84,7 @@ public actor Remote {
     }
 
     public func diskSpace() async throws(Failure) -> DiskSpace {
-        let output = try await hoarder(["--free"], timeout: 30)
+        let output = try await hoarder(["--free"], timeout: 30, loginShell: false)
         guard let disk = try? JSONDecoder().decode(DiskSpace.self, from: Data(output.utf8)) else {
             throw Failure(message: "\(host) did not report its free space")
         }
@@ -82,13 +94,13 @@ public actor Remote {
     /// Runs a finding's cleanup command on the device, in its login shell, as `Hoarder.clean` does here.
     /// Runs a cleanup. `connectionLost` is ssh's own failure (exit 255): the command may never have run.
     public func clean(_ command: String) async -> (ok: Bool, output: String, connectionLost: Bool) {
-        let output = await ssh(command, includeErrors: true, timeout: 1800)
+        let output = await ssh(command, includeErrors: true, timeout: 1800, maxOutputBytes: 64 * 1024)
         return (output.ok, output.stdout.trimmingCharacters(in: .whitespacesAndNewlines), output.status == 255)
     }
 
     public func detectPlatform() async throws(Failure) -> Platform {
         if let platform { return platform }
-        let output = await ssh("uname -sm", timeout: 30)
+        let output = await ssh("uname -sm", timeout: 30, loginShell: false)
         let parts = output.stdout.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard output.ok, parts.count == 2 else { throw failure(output) }
         let detected = Platform(os: parts[0], arch: parts[1])
@@ -106,16 +118,16 @@ public actor Remote {
 
     // MARK: Running hoarder there
 
-    private func hoarder(_ arguments: [String], timeout: TimeInterval) async throws(Failure) -> String {
+    private func hoarder(_ arguments: [String], timeout: TimeInterval, loginShell: Bool = true) async throws(Failure) -> String {
         let platform = try await detectPlatform()
         let (id, bundled) = await self.binary(for: platform)
         let command = (["\"$HOME/.local/share/hoarder/\(id)/hoarder\""] + arguments).joined(separator: " ")
-        var output = await ssh(command, timeout: timeout)
+        var output = await ssh(command, timeout: timeout, loginShell: loginShell)
         // 127: the shell found no such file, so this build was never installed there. Asked again once
         // it is, which covers a call that got 127 while another call's install was finishing.
         if output.status == 127 {
             try await installOnce(id: id, bundled: bundled, platform: platform)
-            output = await ssh(command, timeout: timeout)
+            output = await ssh(command, timeout: timeout, loginShell: loginShell)
         }
         guard output.ok else { throw failure(output) }
         return output.stdout
@@ -144,12 +156,19 @@ public actor Remote {
     /// The install folder's name and the bundled binary, if any. A bundled binary's name carries its
     /// hash, so a rebuilt app reinstalls even when the version did not change.
     private func binary(for platform: Platform) async -> (id: String, bundled: URL?) {
+        if let cached = binaryCache[platform] { return cached }
         let version = build.version.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
         guard let bundled = build.binaries?.appendingPathComponent("hoarder-\(platform.os)-\(platform.arch)"),
             exists(bundled.path)
-        else { return (version, nil) }
+        else {
+            let result: (String, URL?) = (version, nil)
+            binaryCache[platform] = result
+            return result
+        }
         let hash = await Shell.run("shasum", ["-a", "256", bundled.path]).stdout.prefix(12)
-        return ("\(version)-\(hash)", bundled)
+        let result: (String, URL?) = ("\(version)-\(hash)", bundled)
+        binaryCache[platform] = result
+        return result
     }
 
     /// Writes the binary to a temporary name, checks it all arrived, and renames it, so a cut connection
@@ -186,13 +205,13 @@ public actor Remote {
 
     private func ssh(
         _ command: String, includeErrors: Bool = false, input: URL? = nil,
-        timeout: TimeInterval
+        timeout: TimeInterval, loginShell: Bool = true, maxOutputBytes: Int? = nil
     ) async -> Shell.Output {
-        // A login shell, so the device's own PATH applies (bun, go, docker in ~/.local/bin).
-        let login = "exec \"${SHELL:-sh}\" -lc \(shellQuote(command))"
+        // A login shell when the command needs the device's own PATH (bun, go, docker in ~/.local/bin).
+        let remoteCommand = loginShell ? "exec \"${SHELL:-sh}\" -lc \(shellQuote(command))" : command
         return await Shell.run(
-            "ssh", Self.sshOptions + ["--", host, login], includeErrors: includeErrors,
-            input: input, timeout: timeout)
+            "ssh", Self.sshOptions + ["--", host, remoteCommand], includeErrors: includeErrors,
+            input: input, timeout: timeout, maxOutputBytes: maxOutputBytes)
     }
 
     private func failure(_ output: Shell.Output) -> Failure {
