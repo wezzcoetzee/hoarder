@@ -50,9 +50,22 @@ extension HoarderCore.Category {
 
 /// Starts Docker Desktop on this Mac, for Open Docker beside "Docker is not running". Nil when it is not
 /// installed: OrbStack, colima and the rest start their own way, and no button beats a wrong one.
+/// Cached briefly so view body evaluations do not query LaunchServices on every render.
+@MainActor
+private enum DockerAppLookup {
+    private static var cached: (url: URL?, checkedAt: Date)?
+
+    static func url() -> URL? {
+        if let cached, Date.now.timeIntervalSince(cached.checkedAt) < 60 { return cached.url }
+        let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.docker.docker")
+        cached = (found, .now)
+        return found
+    }
+}
+
 @MainActor
 func openDocker() -> (() -> Void)? {
-    guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.docker.docker") else { return nil }
+    guard let app = DockerAppLookup.url() else { return nil }
     return { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) }
 }
 
@@ -144,6 +157,8 @@ struct PopoverView: View {
     /// The popover's own window: Settings and Finder panels gaining or losing key are not the popover
     /// opening or closing.
     @State private var window: NSWindow?
+    /// Tracks whether the popover is currently open so the footer's periodic timer pauses when hidden.
+    @State private var isWindowKey = true
     @State private var topHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
     private let listCap: CGFloat
@@ -269,6 +284,7 @@ struct PopoverView: View {
         .background(WindowReader { window = $0 })
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard note.object as? NSWindow === window else { return }
+            isWindowKey = true
             keyboardFocus = true
         }
         // A scan that changes what Clean safe could run closes the checklist, as it does a row's panel:
@@ -292,10 +308,12 @@ struct PopoverView: View {
         // the success line, which has been seen.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
             guard note.object as? NSWindow === window else { return }
+            isWindowKey = false
             hovered = nil
             confirming = nil
             confirmingSafe = false
             showingCommands = false
+            entryHeights.removeAll()
             keyboardRow = nil
             lastIndex = nil
             keyMoveLocation = nil
@@ -1027,6 +1045,7 @@ struct PopoverView: View {
         lastIndex = nil
         confirming = nil
         confirmingSafe = false
+        entryHeights.removeAll()
         expanded = []
         showingKept = []
     }
@@ -1374,9 +1393,17 @@ struct PopoverView: View {
 
     private var footer: some View {
         HStack(spacing: 0) {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                Text(scannedLabel(now: context.date)).foregroundStyle(Theme.dim).lineLimit(1)
+            Group {
+                if isWindowKey {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(scannedLabel(now: context.date))
+                    }
+                } else {
+                    Text(scannedLabel(now: .now))
+                }
             }
+            .foregroundStyle(Theme.dim)
+            .lineLimit(1)
             .padding(.leading, 6)
             Spacer(minLength: 8)
             if canSnooze {

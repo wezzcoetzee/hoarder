@@ -30,7 +30,7 @@ public enum Hoarder {
     /// rows included.
     public static func clean(_ finding: Finding) async -> (ok: Bool, output: String) {
         guard let command = finding.cleanup else { return (false, "Nothing to run for \(finding.title).") }
-        let output = await Shell.run("zsh", ["-lc", command], includeErrors: true, timeout: 1800)
+        let output = await Shell.run("zsh", ["-lc", command], includeErrors: true, timeout: 1800, maxOutputBytes: 64 * 1024)
         return (output.ok, output.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

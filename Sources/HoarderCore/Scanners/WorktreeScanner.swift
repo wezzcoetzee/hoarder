@@ -30,8 +30,18 @@ enum WorktreeScanner {
         let repos = Set(dotGits.compactMap(Git.commonDir(forDotGit:)))
 
         let worktrees = await withTaskGroup(of: [Worktree].self) { group in
-            for repo in repos { group.addTask { await inspect(gitDir: repo, ignoring: config.inUse.ignoredUntracked) } }
-            return await group.reduce(into: []) { $0 += $1 }
+            var pending = repos.makeIterator()
+            func startNext() {
+                guard let repo = pending.next() else { return }
+                group.addTask { await inspect(gitDir: repo, ignoring: config.inUse.ignoredUntracked) }
+            }
+            for _ in 0..<min(Shell.parallelWalks, repos.count) { startNext() }
+            var results: [Worktree] = []
+            for await found in group {
+                results += found
+                startNext()
+            }
+            return results
         }
         // node_modules is sized once by NodeModulesScanner and folded back in by Hoarder.scan.
         let sizes = await Shell.sizes(of: worktrees.filter(\.present).map(\.entry.path), excluding: "node_modules")
@@ -136,7 +146,9 @@ enum WorktreeScanner {
         let repo = ((gitDir as NSString).deletingLastPathComponent as NSString).lastPathComponent
 
         return await withTaskGroup(of: Worktree.self) { group in
-            for entry in entries {
+            var pending = entries.makeIterator()
+            func startNext() {
+                guard let entry = pending.next() else { return }
                 group.addTask {
                     let present = exists(entry.path)
                     let (dirty, noise) =
@@ -166,7 +178,13 @@ enum WorktreeScanner {
                         lastActive: ([tip].compactMap { $0 } + moved).max(), noise: noise)
                 }
             }
-            return await group.reduce(into: []) { $0.append($1) }
+            for _ in 0..<min(4, entries.count) { startNext() }
+            var results: [Worktree] = []
+            for await worktree in group {
+                results.append(worktree)
+                startNext()
+            }
+            return results
         }
     }
 

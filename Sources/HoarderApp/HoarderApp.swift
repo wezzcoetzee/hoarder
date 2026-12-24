@@ -68,8 +68,8 @@ struct MenuBarLabel: View {
             case let count: "\(free) · \(count) low"
             }
         Group {
-            if let color = warning {
-                Image(nsImage: tinted(label(text), color))
+            if let warning = warning {
+                Image(nsImage: tinted(text: text, warning: warning))
             } else {
                 label(text)
             }
@@ -78,12 +78,25 @@ struct MenuBarLabel: View {
         .accessibilityLabel(spoken)
     }
 
+    private enum WarningTone: Equatable {
+        case amberLight, amberDark, redLight, redDark
+
+        var color: Color {
+            switch self {
+            case .amberLight: Theme.amberOnLight
+            case .amberDark: Theme.amber
+            case .redLight: Theme.redOnLight
+            case .redDark: Theme.red
+            }
+        }
+    }
+
     /// The menu bar is light or dark independently of the popover, so the tint follows it. Another
     /// device under its limit tints it amber too; only this Mac turns it red.
-    private var warning: Color? {
+    private var warning: WarningTone? {
         let light = menuBarScheme == .light
-        if local.isCritical { return light ? Theme.redOnLight : Theme.red }
-        if local.isLow || !monitor.lowDevices.isEmpty { return light ? Theme.amberOnLight : Theme.amber }
+        if local.isCritical { return light ? .redLight : .redDark }
+        if local.isLow || !monitor.lowDevices.isEmpty { return light ? .amberLight : .amberDark }
         return nil
     }
 
@@ -108,11 +121,25 @@ struct MenuBarLabel: View {
         .font(Font(NSFont.menuBarFont(ofSize: 0)))
     }
 
-    private func tinted(_ label: some View, _ color: Color) -> NSImage {
-        let renderer = ImageRenderer(content: label.foregroundStyle(color))
+    private struct ImageKey: Equatable {
+        let text: String
+        let warning: WarningTone
+        let critical: Bool
+        let scale: CGFloat
+    }
+
+    /// Single-entry cache so minute-by-minute disk updates that keep the same label do not allocate
+    /// a new Retina bitmap via ImageRenderer every time.
+    @MainActor private static var cachedImage: (key: ImageKey, image: NSImage)?
+
+    private func tinted(text: String, warning: WarningTone) -> NSImage {
+        let key = ImageKey(text: text, warning: warning, critical: local.isCritical, scale: imageScale)
+        if let cached = Self.cachedImage, cached.key == key { return cached.image }
+        let renderer = ImageRenderer(content: label(text).foregroundStyle(warning.color))
         renderer.scale = imageScale
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = false
+        Self.cachedImage = (key, image)
         return image
     }
 }

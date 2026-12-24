@@ -380,3 +380,31 @@ func describesSSHFailuresInWordsThatSayWhatToDo(status: Int32, stderr: String, e
 func formatsSizesInOneColumnWidth(bytes: Int64, expected: String) {
     #expect(formatBytes(bytes) == expected)
 }
+
+@Test func batchesDuSizesAcrossDirectoriesAndRespectsExclude() async throws {
+    let base = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(atPath: base) }
+    let a = base + "/a", b = base + "/b", ignored = base + "/a/node_modules"
+    for dir in [a, b, ignored] {
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    }
+    let payload = Data(repeating: 65, count: 8192)
+    try payload.write(to: URL(fileURLWithPath: a + "/file.bin"))
+    try payload.write(to: URL(fileURLWithPath: b + "/file.bin"))
+    try Data(repeating: 66, count: 65_536).write(to: URL(fileURLWithPath: ignored + "/big.bin"))
+
+    let all = await Shell.sizes(of: [a, b])
+    let excluded = await Shell.sizes(of: [a, b], excluding: "node_modules")
+    #expect((all[a] ?? 0) > (excluded[a] ?? 0))
+    #expect((excluded[a] ?? 0) > 0)
+    #expect((excluded[b] ?? 0) > 0)
+}
+
+@Test func capsShellOutputToTailWhenLimitIsSet() async {
+    let output = await Shell.run(
+        "sh", ["-c", "i=0; while [ $i -lt 500 ]; do echo \"line-$i-0123456789abcdef\"; i=$((i+1)); done"],
+        maxOutputBytes: 1024)
+    #expect(output.ok)
+    #expect(output.stdout.utf8.count <= 1024)
+    #expect(output.stdout.contains("line-499-0123456789abcdef"))
+}
