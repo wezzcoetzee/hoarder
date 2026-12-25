@@ -268,10 +268,14 @@ final class Machine: Identifiable {
         return rows.filter { !insideDocker($0) } + rows.filter(insideDocker)
     }
 
-    /// What Clean safe would free, with Docker's in-VM share apart; failed rows are not counted.
+    /// Apply the same nested-path adjustments to the projection and category subtotals.
+    var safeReport: Report? {
+        guard let report else { return nil }
+        return report.findings.filter { failures[$0.id] != nil }.reduce(report) { $0.removing($1) }
+    }
+
     var safeTotals: (onDisk: Int64, insideDocker: Int64) {
-        guard let report else { return (0, 0) }
-        let pending = report.findings.filter { failures[$0.id] != nil }.reduce(report) { $0.removing($1) }
+        guard let pending = safeReport else { return (0, 0) }
         let insideDocker = dockerInVM ? pending.total(.reclaimable, in: .docker) : 0
         return (pending.total(.reclaimable) - insideDocker, insideDocker)
     }

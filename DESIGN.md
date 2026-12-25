@@ -2,18 +2,19 @@
 name: Hoarder
 description: A menu bar ledger of what agent coding left on your disks, each line with a verdict and the command that reclaims it.
 colors:
-  go-green: "#5EE08A"
+  go-green: "#70EDBF"
   caution-amber: "#F2B84A"
   idle-grey: "#737885"
   stop-red: "#FF6B66"
+  graphite: "#17191E"
   ink-black: "#000000"
   paper-white: "#FFFFFF"
-  annotation-grey: "#8C919C"
+  annotation-grey: "#A6ABB8"
   kept-title: "#B8B8B8"
   command-grey: "#CCCCCC"
-  rule-line: "#262626"
-  hover-wash: "#121212"
-  open-panel: "#1F1F1F"
+  rule-line: "#383838"
+  hover-wash: "#262930"
+  open-panel: "#21242B"
   amber-on-light: "#804D00"
   red-on-light: "#9E140F"
 typography:
@@ -81,7 +82,7 @@ components:
     typography: "{typography.label}"
     padding: "5px 6px"
   finding-row:
-    backgroundColor: "{colors.ink-black}"
+    backgroundColor: "{colors.graphite}"
     textColor: "{colors.paper-white}"
     typography: "{typography.body}"
     padding: "4px 12px"
@@ -91,13 +92,13 @@ components:
     backgroundColor: "{colors.open-panel}"
   verdict-dot:
     size: "7px"
-  device-tab:
+  machine-picker:
     textColor: "{colors.paper-white}"
     typography: "{typography.label}"
-    padding: "7px 10px"
-  device-tab-selected:
-    backgroundColor: "{colors.open-panel}"
-    borderBottom: "1px {colors.paper-white}"
+    padding: "14px 16px"
+  review-cleanup:
+    backgroundColor: "{colors.go-green}"
+    textColor: "{colors.graphite}"
   sidebar-item-selected:
     backgroundColor: "{colors.open-panel}"
     rounded: "{rounded.sm}"
@@ -111,24 +112,15 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Ledger"**
+**Developer Pro**
 
-Hoarder is a ledger. Every line is an entry with a mark (the verdict dot), a name, a plain note and an amount, and every section ends in a total. The header is the balance: free space now, what is safe to clean and what needs review, then the sum, where Clean safe leaves you against your limit. Nothing is on the page that a bookkeeper would not write down. The interface earns trust the way a ledger does, by showing its working: open any line and the exact command is printed underneath before anything runs.
+The 400pt graphite popover answers three questions in order. How much space is free? How much can I recover safely? Which commands would run? Expand a category for the detailed ledger. Open a finding to inspect its exact command before running it. The filled Review cleanup button opens the batch checklist.
 
-The surface is native macOS, dark, and dense. A 400pt popover on true black, system type at 12 to 13pt, rows separated by rhythm rather than boxes, 1px rules between regions. Color is scarce and always means something: four signal colors, each tied to a verdict or a status, on an otherwise black, white and grey page. Controls are words. There are no filled buttons, cards, pills or badges in the popover; an action is colored text with a generous hit area. There is no motion: state changes swap in place, and rows are laid out so hover and cleaning never reflow them.
-
-The app icon is the same ledger in three dimensions: a stack of green, amber and grey slabs (`Support/AppIcon.svg`) using the exact verdict hex values. It is the only place a gradient or depth appears.
-
-**Key Characteristics:**
-- One ledger: rows grouped by category, totals right-aligned, numbers in tabular figures.
-- Four signal colors, each meaning one thing; everything else is black, white or grey.
-- Words for controls, colored by consequence (green runs, red destroys, grey is quiet).
-- The command is always visible before Run.
-- Flat and still: no shadows, no animation, no reflow.
+Keep totals aligned, preserve the keyboard path through every disclosure and show verdicts with shapes as well as color. The meter is static. No looping motion.
 
 ## Colors
 
-A black page with white ink, grey annotations, and four signal lights that only switch on to report a verdict or a problem.
+Graphite frames the popover. Mint marks safe cleanup and amber marks attention. Category icons use independent tints.
 
 ### Primary
 - **Go Green** (`go-green`): the reclaimable verdict. Filled verdict dots, the "safe to clean" total, Clean safe, Run on a reclaimable row, Add folder, "Notifications On", and the last-cleaned confirmation. Green means "this action loses nothing".
@@ -141,18 +133,18 @@ A black page with white ink, grey annotations, and four signal lights that only 
 
 ### Neutral
 - **Idle Grey** (`idle-grey`): the keep verdict. Small solid dots on in-use rows.
-- **Ink Black** (`ink-black`): every background, popover and Settings window alike.
+- **Graphite** (`graphite`) for the popover and **Ink Black** (`ink-black`) for Settings.
 - **Paper White** (`paper-white`): primary text, row titles, sizes of cleanable rows, neutral text buttons.
 - **Annotation Grey** (`annotation-grey`): secondary text. Row reasons, section totals, setting labels, timestamps, "1 more", unit suffixes, quiet buttons.
 - **Kept Title** (`kept-title`): titles of in-use rows, a step down from white so kept entries read as listed but not suggested.
 - **Command Grey** (`command-grey`): the monospaced cleanup command in an open row.
-- **Rule Line** (`rule-line`): 1px dividers between header, device strip, list and footer, between device tabs, and the Settings sidebar edge.
+- **Rule Line** (`rule-line`): 1px dividers between header, device strip, list and footer, and the Settings sidebar edge.
 - **Hover Wash** (`hover-wash`): the barely-there row background under the pointer.
-- **Open Panel** (`open-panel`): the background of an open row, the selected device tab, and the selected Settings sidebar item.
+- **Open Panel** (`open-panel`): the background of an open row, and the selected Settings sidebar item.
 - **Amber on Light / Red on Light** (`amber-on-light`, `red-on-light`): darker tints used only for the menu bar label when the menu bar is light. The menu bar follows the system appearance independently of the popover.
 
 ### Named Rules
-**The Signal Rule.** Green, amber, red and idle grey are reserved for verdict and status. A color that appears on screen answers "what verdict?" or "is something wrong?"; there is no brand accent and no decorative color.
+Use labeled symbols for category identity. Always pair status colors with words or a distinct shape.
 
 **The Consequence Color Rule.** An action's color is the color of what it does. Run and hover "Clean" take the row's verdict color (green on reclaimable, amber on review, Kept Title grey on an in-use row that loses nothing) and turn red when the row carries a warning: the command loses uncommitted changes, a lock, a volume's data or transcripts. Navigation and dismissal stay white or grey.
 
@@ -181,7 +173,7 @@ A black page with white ink, grey annotations, and four signal lights that only 
 
 ## Layout
 
-The popover is a fixed 400pt column. From top: the device strip (only with devices), a 1px rule, the header (12pt padding), a 1px rule, the scrolling list (capped at 470pt, and lower when the screen would not fit the whole popover: never under 100pt), a 1px rule, the footer. Closing the popover brings it back to what the menu bar names, the one low device while This Mac is fine and otherwise This Mac, unless the shown machine is mid Clean safe. The Settings window is a fixed 700 by 460pt split: a 200pt sidebar, a 1px rule, and a scrolling detail with 20pt horizontal and 16pt vertical padding.
+The popover is a fixed 400pt column. From top: the machine picker, a 1px rule, the header (16pt padding), a 1px rule, the scrolling list (capped at 470pt, and lower when the screen would not fit the whole popover: never under 100pt), Review cleanup when available, and the footer. Closing the popover brings it back to what the menu bar names, the one low device while This Mac is fine and otherwise This Mac, unless the shown machine is mid Clean safe. The Settings window is a fixed 700 by 460pt split: a 200pt sidebar, a 1px rule, and a scrolling detail with 20pt horizontal and 16pt vertical padding.
 
 Rows use 12pt horizontal and 4pt vertical padding. Text starts at a 27pt inset (12pt padding, 7pt dot, 8pt gap), and every line under a title (reason, open panel, warning, command) aligns to that inset, so the dots form a clean left column. Section headers get 14pt above and 3pt below, which is the only vertical separation between groups; there are no section boxes. Sizes sit in a right-aligned trailing column.
 
@@ -199,11 +191,11 @@ Settings rows put a grey label in a 150pt right-aligned column and the control o
 Flat. Nothing in the popover or Settings casts a shadow, and there are no gradients or blur. Depth is tonal: black at rest, `hover-wash` under the pointer, `open-panel` for the row that is open or the tab that is selected. Regions are separated by 1px `rule-line` dividers. The window chrome itself (the popover shape, the Settings window) is the system's.
 
 ### Named Rules
-**The Three Tones Rule.** A surface is one of three tones: black (rest), hover wash (pointer), open panel (selected or open). There is no fourth level.
+Use graphite, hover wash and open panel to distinguish the resting, hovered and expanded states.
 
 ## Shapes
 
-Square by default. Rows, the header, the device strip and the open panel are full-bleed rectangles with no corner radius. The one rounded shape is the selected item in the Settings sidebar (5pt radius). Native controls (text fields, steppers, switches, menus) keep their system shapes.
+Rows span the column. Category icons sit in 32pt squares with 8pt corners. Review cleanup has 7pt corners. Native controls keep their system shapes.
 
 Verdict dots are 7pt circles, and their shape carries the verdict alongside color: a filled circle for reclaimable, a 1.6pt ring for review, and a smaller filled circle (inset 1pt) for keep. In the menu bar, critical swaps the drive symbol for a filled warning triangle.
 
@@ -213,9 +205,8 @@ Verdict dots are 7pt circles, and their shape carries the verdict alongside colo
 ## Components
 
 ### Buttons
-Words, not buttons.
-- **Shape:** none drawn. A text label with 6pt horizontal and 5pt vertical padding, giving at least a 24pt tall hit area (`TextButtonStyle`).
-- **Action:** Go Green text for anything that loses nothing (Clean safe, Run on a safe row, Add folder). When Clean safe takes in review rows it reads Clean all, and it and its checklist's Run turn Caution Amber.
+Review cleanup uses a mint fill and graphite text. If the batch includes review items, the fill turns amber and the label includes Safe + review. The keyboard shortcut is ⇧⌘C.
+- **Secondary actions** use text with 6pt horizontal and 5pt vertical padding. Run keeps the verdict color.
 - **Neutral:** Paper White text for navigation and dismissal (Cancel, Close, Snooze 1 day, Rescan, Show in Finder).
 - **Quiet:** Annotation Grey for secondary or repeated actions (Remove on a folder line, the gear).
 - **Destructive:** Stop Red for Remove device and for Run on a forced cleanup.
@@ -238,23 +229,20 @@ The ledger line.
 - **Rule:** it is the literal string that will run, never a paraphrase.
 
 ### Header
-The balance, written as a ledger sum.
-- **Headline** in white, amber (low) or red (critical), with Clean safe at the trailing edge of the same line. Critical adds a warning triangle and reads "6.0 GB free, critically low". A device that does not answer reads "homeserver is unreachable" in red, then its reason in red (when it says more than the heading), then a dim "8.0 GB free when last seen" followed by a "Device settings" text button that opens its Settings page (the button alone when it was never seen); no After Clean safe or Snooze. VoiceOver hears "homeserver is unreachable" once when the shown device drops, and an open checklist closes. The headline names the limit ("under your 40 GB limit") only when no After Clean safe line states it. Problem lines sit right under the headline, 4pt further from the sum than from each other, before the sum they can undermine: a config.json that does not parse adds its red error, a dim "Using defaults until it is fixed" and Open config.json (an unknown key: "Ignored until it is fixed", or, when only its case differs, "config.json: alertBelowGb should be alertBelowGB"); a device's problem line is selectable, and a fix that ends "run: <command>" puts the command on its own line in Mono 12pt, so it never wraps mid-command and copies cleanly.
-- **Sum rows:** the Finding Row anatomy at header scale (label 12pt, size 13pt, right-aligned). A filled green dot and "Safe to clean" for this machine; on a Mac, a dim "plus inside Docker's disk" line with no dot, since Docker's prunes free space inside its VM disk and not on the Mac; a ring amber dot and "To review". When only Docker has safe rows, that line becomes "Safe to clean inside Docker's disk" with the green dot.
-- **After Clean safe:** only while the machine is under its limit. Under a 1px rule, semibold 13pt, the free space once safe rows are cleaned (Docker's share left out), in the headline's free-space format, with a dim note "above your 40 GB limit" or "still under your 40 GB limit"; the line takes the color that figure would have: white above the limit, amber under it, red under a quarter of it.
-- **Checklist:** pressing Clean safe (or ⇧⌘C) adds, under a 1px rule, a segmented Safe / Safe + review switch when there are both safe rows and review rows that lose nothing (the pick is remembered; with nothing safe, review is all it offers and the switch is left out), then one line per row it will run in run order (its verdict dot in the sum's dot column, title, middle-truncated, then its kind as a separate dim 12pt word that never truncates: "cache", "worktree", "node_modules", "Docker", or "inside Docker's disk" on a Mac; size at the trailing edge), indented to the sum's labels and scrolling past 240pt. A dim "Show the 11 commands" opens each command in Command Grey mono under its line, entries 8pt apart. Then `Run ⏎` and Cancel at the checklist's inset, as in a row's panel, with a dim "Runs 11, one at a time" trailing ("Runs 11 on homeserver, one at a time" on a device, as VoiceOver hears Run); VoiceOver lands on Run. Each title carries its full name as a tooltip. Rows inside Docker's disk and 0 MB rows have dim sizes, as in the ledger. Past the cap the scroller shows and a 1px rule marks the cut, which always falls between entries. Rows held back because their last clean failed are named in one dim line above the list ("Left out: Homebrew downloads, its last clean failed"), and with review included, review rows that lose data ("Left out: 2 that lose data; run each from its row"), which never join a batch, and the header's red "Not cleaned" line waits until the checklist closes, so it never reads as this run's result. ↑ and ↓ scroll it an entry at a time while it waits, with no highlight, stopping where it can scroll no further, and Space shows or hides the commands; Esc or Cancel closes it, and so does a scan that changes what it would run (VoiceOver hears "Clean safe closed: a scan changed the list"). While it or a run shows, the list below caps at 200pt, so the popover stays inside a small screen. It is not offered while a run is going, even between a device's rows.
+Show free space in monospaced type, amber when low and red with a warning triangle when critical. Show unreachable devices in red with their last reading explicitly labeled. Omit the projection when the reading is unavailable or safe cleanup would free no host space.
+- The meter spans zero to the larger of projected free space and the alert limit. The white tick marks the limit. Mint shows safe additional bytes on the host. Docker VM storage stays separate.
+- The overview lists safe totals with category icons and disclosure chevrons. Return toggles the highlighted category. Its findings follow immediately below it.
+- **Checklist:** pressing Review cleanup (or ⇧⌘C) adds, under a 1px rule, a segmented Safe / Safe + review switch when there are both safe rows and review rows that lose nothing (the pick is remembered; with nothing safe, review is all it offers and the switch is left out), then one line per row it will run in run order (its verdict dot in the sum's dot column, title, middle-truncated, then its kind as a separate dim 12pt word that never truncates: "cache", "worktree", "node_modules", "Docker", or "inside Docker's disk" on a Mac; size at the trailing edge), indented to the sum's labels and scrolling past 240pt. A dim "Show the 11 commands" opens each command in Command Grey mono under its line, entries 8pt apart. Then `Run ⏎` and Cancel at the checklist's inset, as in a row's panel, with a dim "Runs 11, one at a time" trailing ("Runs 11 on homeserver, one at a time" on a device, as VoiceOver hears Run); VoiceOver lands on Run. Each title carries its full name as a tooltip. Rows inside Docker's disk and 0 MB rows have dim sizes, as in the ledger. Past the cap the scroller shows and a 1px rule marks the cut, which always falls between entries. Rows held back because their last clean failed are named in one dim line above the list ("Left out: Homebrew downloads, its last clean failed"), and with review included, review rows that lose data ("Left out: 2 that lose data; run each from its row"), which never join a batch, and the header's red "Not cleaned" line waits until the checklist closes, so it never reads as this run's result. ↑ and ↓ scroll it an entry at a time while it waits, with no highlight, stopping where it can scroll no further, and Space shows or hides the commands; Esc or Cancel closes it, and so does a scan that changes what it would run (VoiceOver hears "Clean safe closed: a scan changed the list"). While it or a run shows, the list below caps at 200pt, so the popover stays inside a small screen. It is not offered while a run is going, even between a device's rows.
 - **Order:** rows that free space on the disk first, Docker's in-VM prunes last, as the ledger orders sections.
 - **Running:** the same lines put a status before the size, which dims and stays so the column of amounts holds: green "cleaning", green "done" (the line dims, the word to 70%, about 6:1, so "cleaning" is the one full-strength mark), red "not done", each in the kind word's place beside the title, so the title never re-truncates. "Show the 11 commands" stays where it was and still works; "Stop after this one" takes Run's exact place, so nothing moves under the pointer (a click within a double-click of Run is ignored; ⌘. always stops), on ⌘. rather than Esc so a stray key cannot interrupt a run (once pressed it reads "Stopping after this one" in dim, not disabled grey), VoiceOver focus moving to it as the run starts, back to Clean safe after Cancel or when the run ends (to the headline when Clean safe cannot start again), and a dim "3 of 11" where "Runs 11, one at a time" was. A device running Clean safe reads "cleaning" in green in the strip, picker and Settings sidebar, as the rows do (VoiceOver and the picker menu keep its figure and state: "cleaning, 8.0 GB, low"); the headline and menu bar keep the low color. A dropped connection stops the run ("Cleaned 2 of 11, then the connection to homeserver dropped") and puts the row it was on back to waiting. The header's cleaning and outcome lines wait until the run ends, then read "Cleaned 10 of 11, 23.1 GB, plus 19.4 GB inside Docker's disk" (green "Cleaned all 11, …" only when every row was cleaned, grey otherwise) or "Stopped after 3 of 11, cleaned 18.5 GB". VoiceOver hears the outcome once, not each row.
 - Status lines (first scan, cleaned, failed, notifications off, snoozed) stack below the sum, 4pt further from it than from each other, in their signal color; "Cleaning X" is dim, since the row itself shows the green "cleaning". Notifications off ends in an "Open System Settings" text button: "Settings" alone means Hoarder's own window.
 - **First scan:** "The first scan takes about a minute", then, as scanners finish, "Checked worktrees and caches, still checking node_modules and Docker". The scanners run side by side, so it names what is done rather than a percentage, and nothing moves on screen. A device's first scan is one call and keeps the first line.
 - **Nothing to offer:** with no rows the headline is followed by "Nothing to clean" and the list is left out, so the header meets the footer. With only in-use rows it reads "Nothing safe to clean or to review; the rows below are in use".
 
-### Navigation: Device Strip
-- **Up to four machines, each name whole:** equal-width tabs across the top, separated by 1px rules. Device name in Label Strong over its free space as a bare figure ("123 GB", grey; amber when low, red when critical), or "unreachable" in red when SSH does not answer, never a last-known figure. A scan that fails on a device that answers keeps its figure; the header's problem line says what failed, and its rows still run. `Machine.shortStatus` and `statusColor` give the same word and color to the strip, the picker, the menu and the Settings sidebar. A name never truncates in a tab: when any name does not fit its tab whole, the picker is used instead, since names that differ only in the middle (build-west-1.corp…, build-west-2.corp…) would truncate to the same tab. A tooltip names the shortcut ("homeserver, ⌘2").
-- **Selected tab:** `open-panel` background and a 1px white rule along its bottom edge, since the fill alone is 1.26:1 on black.
-- **Past four machines, or a name too long for a tab (picker):** one line, 12pt horizontal and 8pt vertical padding: the machine shown in 13pt semibold with a small dim chevron, wrapping rather than truncating, then at the trailing edge a summary in words, "2 low · 2 unreachable · 6 machines" (amber, red, dim); the machine count drops first when a long name needs the room. Clicking opens a native menu: each machine with its status in words right-aligned ("8.0 GB, low" in amber, "unreachable" in red, plain figures in secondary label color), the shown machine checked and placed under the pointer, ⌘1 to ⌘9 as key equivalents.
+### Machine picker
+Show the current machine with a laptop or server symbol. With multiple devices, include the status summary and open a menu with each machine’s free space. Drop the total count first when space is tight.
 - **Names:** a `.ts.net` or `.local` suffix is dropped for display; the full host stays in Settings' Host row.
-- **Keyboard:** ⌘1 to ⌘9 in both forms, menu closed or open. Opened from the keyboard, the menu drops from the picker line rather than from the pointer.
+- **Keyboard:** ⌘1 to ⌘9 menu closed or open. Opened from the keyboard, the menu drops from the picker line rather than from the pointer.
 
 ### Navigation: Settings Sidebar
 - General, In use, then an uppercase MACHINES overline, then one item per machine with free space trailing in its status color. Selected item gets `open-panel` with a 5pt radius; ↑ and ↓ move between pages, and keep doing so after the add field closes. VoiceOver reads a machine with its status in words ("build-box, 8.0 GB, low"). A long name wraps to a second line rather than truncating. A machine that leaves config.json takes its open page back to General. The machines scroll when they do not fit. A machine that is scanning with a figure already shown reads dim "scanning", This Mac included. Add from tailnet (borderless menu, "Looking for tailnet devices" while it loads) and Add by name sit 16pt below at the machines' 27pt pitch, in Go Green like every Add, lined up with the labels above. Add by name's refusal ("Already added", "Fix config.json first") is red and selectable under the field, which stays open. On a broken config Add by name is grey but still opens, so it can say why; the tailnet menu says "No Linux or Mac peers on the tailnet" when there are none to offer.
@@ -268,7 +256,7 @@ The balance, written as a ledger sum.
 - A drive symbol and free space ("22G") in the menu bar font, template-rendered so it follows the menu bar. Amber when this Mac or any device that answers is low, naming one low device ("22G · homeserver low"; a dotted host by its first part, "build-east-1 low", an IP whole; cut in the middle past 14 characters) or counting several ("22G · 2 low"); red with a warning triangle when this Mac is critical. Light menu bars get the darker on-light tints.
 
 ### Footer
-- "Scanned just now" in grey at the leading edge; Snooze 1 day (⌘S), Rescan (⌘R) and a gear menu trailing, all as text buttons at 12pt. The gear menu lists the popover's actions with their shortcuts (Clean safe… ⇧⌘C, Rescan ⌘R, Snooze 1 day ⌘S, each disabled when it does not apply), then Settings ⌘, and Quit (disabled while a cleanup runs, which quitting would cut off part way), so the shortcuts are findable where macOS shows them.
+Show scan age, review total, Snooze when available, Rescan and the gear menu. Keep ⌘S and ⌘R available.
 
 ## Do's and Don'ts
 
@@ -282,8 +270,7 @@ The balance, written as a ledger sum.
 - **Do** check new states with `swift run HoarderApp --snapshot` and add a state file under `scripts/screenshots/states/` when the state is worth a README shot.
 
 ### Don't:
-- **Don't** use green, amber, red or idle grey for anything other than a verdict or status. No brand accent, no decorative color.
-- **Don't** add filled or bordered buttons, cards, pills, chips or badges to the popover. Actions are colored text with a padded hit area.
+- Reserve the filled button for reviewing a batch. Keep destructive commands behind explicit confirmation.
 - **Don't** let color be the only difference between two states; verdicts and warnings also differ by shape or wording.
 - **Don't** add a fourth surface tone or a shadow to separate content; use a 1px rule line or the open panel tone.
 - **Don't** truncate a reason or a command; truncate titles in the middle instead.
