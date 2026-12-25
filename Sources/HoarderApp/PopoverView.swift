@@ -3,16 +3,17 @@ import HoarderCore
 import SwiftUI
 
 enum Theme {
-    static let dim = Color(red: 0.55, green: 0.57, blue: 0.61)
+    static let graphite = Color(red: 0.09, green: 0.10, blue: 0.12)
+    static let dim = Color(red: 0.65, green: 0.67, blue: 0.72)
     static let amber = Color(red: 0.95, green: 0.72, blue: 0.29)
-    static let green = Color(red: 0.37, green: 0.88, blue: 0.54)
+    static let green = Color(red: 0.44, green: 0.93, blue: 0.75)
     static let red = Color(red: 1.0, green: 0.42, blue: 0.40)
     static let keep = Color(red: 0.45, green: 0.47, blue: 0.52)
     static let keptTitle = Color(white: 0.72)
     static let command = Color(white: 0.8)
-    static let line = Color(white: 0.15)
-    static let hover = Color(white: 0.07)
-    static let panel = Color(white: 0.12)
+    static let line = Color(white: 0.22)
+    static let hover = Color(red: 0.15, green: 0.16, blue: 0.19)
+    static let panel = Color(red: 0.13, green: 0.14, blue: 0.17)
     /// Darker tints for the menu bar label when the menu bar is light.
     static let amberOnLight = Color(red: 0.5, green: 0.3, blue: 0.0)
     static let redOnLight = Color(red: 0.62, green: 0.08, blue: 0.06)
@@ -122,6 +123,7 @@ struct PopoverView: View {
     @State private var confirmedAs: String?
     /// A panel just opened and should be scrolled into view once the list has grown to fit it.
     @State private var revealPending = false
+    @State private var disclosed: Set<HoarderCore.Category> = []
     @State private var expanded: Set<HoarderCore.Category> = []
     @State private var showingKept: Set<HoarderCore.Category> = []
     @State private var listHeight: CGFloat = 0
@@ -180,6 +182,11 @@ struct PopoverView: View {
         _confirmingSafe = State(initialValue: confirmingSafe)
         _showingCommands = State(initialValue: showingCommands)
         _revealPending = State(initialValue: confirming != nil)
+        // Snapshot states can start directly on a finding.
+        let target = confirming ?? keyboard ?? hovered
+        let selected = monitor.selected.report?.findings.first { $0.id == target }?.category
+        _disclosed = State(
+            initialValue: listCap.isInfinite ? Set(HoarderCore.Category.allCases) : expanded.union(showingKept).union([selected].compactMap { $0 }))
         _expanded = State(initialValue: expanded)
         _showingKept = State(initialValue: showingKept)
     }
@@ -204,9 +211,13 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 if monitor.machines.count > 1 {
-                    deviceStrip
-                    Theme.line.frame(height: 1)
+                    devicePicker
+                } else {
+                    Label(machine.name, systemImage: "laptopcomputer")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(16)
                 }
+                Theme.line.frame(height: 1)
                 header
                 Theme.line.frame(height: 1)
             }
@@ -253,6 +264,7 @@ struct PopoverView: View {
                 }
                 Theme.line.frame(height: 1)
             }
+            cleanSafeButton
             footer
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -261,7 +273,7 @@ struct PopoverView: View {
                 }
         }
         .frame(width: 400)
-        .background(Color.black)
+        .background(Theme.graphite)
         .foregroundStyle(.white)
         .font(.system(size: 13))
         .preferredColorScheme(.dark)
@@ -347,7 +359,12 @@ struct PopoverView: View {
                     if machine.isCritical && !machine.isUnreachable { Image(systemName: "exclamationmark.triangle.fill") }
                     Text(heading(balance))
                 }
-                .font(.system(size: 16, weight: .semibold))
+                .font(
+                    .system(
+                        size: machine.disk == nil || machine.isUnreachable || machine.isCritical ? 16 : 26,
+                        weight: .semibold, design: .monospaced)
+                )
+                .minimumScaleFactor(0.72)
                 .foregroundStyle(
                     machine.isUnreachable || machine.isCritical ? Theme.red : machine.isLow ? Theme.amber : .white
                 )
@@ -355,7 +372,12 @@ struct PopoverView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($headlineFocused)
                 Spacer(minLength: 0)
-                cleanSafeButton
+                if let balance, balance.safe > 0, !machine.isUnreachable {
+                    Text("+\(formatBytes(balance.safe)) safe")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.green)
+                        .fixedSize()
+                }
             }
             // What is wrong sits right under the heading, ahead of the sum and the status lines, with the
             // same 4pt step below it that the status lines get above them. "box is unreachable" would only
@@ -463,7 +485,7 @@ struct PopoverView: View {
             }
         }
         .font(.system(size: 12))
-        .padding(12)
+        .padding(16)
     }
 
     private var notes: [String] { machine.report?.notes ?? [] }
@@ -492,10 +514,8 @@ struct PopoverView: View {
     /// so that share is listed apart and left out of what the Mac has after Clean safe.
     private struct Balance {
         let safe: Int64
-        let insideDocker: Int64
         let review: Int64
-        /// Free space once the safe rows are cleaned; nil when they would not change it, or the machine is
-        /// not low, so there is no limit to compare against, or it is unreachable and nothing can run.
+        /// Safe on-disk projection only. An unreachable machine has no current reading.
         let after: Int64?
     }
 
@@ -507,57 +527,30 @@ struct PopoverView: View {
         let review = report.total(.review)
         guard safe.onDisk + safe.insideDocker + review > 0 else { return nil }
         let after =
-            safe.onDisk > 0 && machine.isLow && !machine.isUnreachable ? machine.disk.map { $0.free + safe.onDisk } : nil
-        return Balance(safe: safe.onDisk, insideDocker: safe.insideDocker, review: review, after: after)
+            safe.onDisk > 0 && !machine.isUnreachable ? machine.disk.map { $0.free + safe.onDisk } : nil
+        return Balance(safe: safe.onDisk, review: review, after: after)
     }
 
-    /// The balance laid out like the rows below: a verdict dot, a label, the size at the trailing
-    /// edge, then the sum.
+    @ViewBuilder
     private func ledger(_ balance: Balance) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if balance.safe > 0 {
-                ledgerRow(.reclaimable, "Safe to clean", balance.safe)
+        if let after = balance.after {
+            let limit = machine.alertBelowGB
+            SpaceMeter(
+                free: after - balance.safe, after: after, limit: Int64(limit) * 1_000_000_000,
+                currentColor: machine.isCritical ? Theme.red : machine.isLow ? Theme.amber : Theme.dim)
+            HStack {
+                Text("\(limit) GB limit")
+                Spacer()
+                Text("\(gigabytes(after)) after cleanup")
+                    .foregroundStyle(machine.isLow(after) ? Theme.amber : Theme.dim)
             }
-            if balance.insideDocker > 0 {
-                if balance.safe > 0 {
-                    ledgerRow(nil, "plus inside Docker's disk", balance.insideDocker).foregroundStyle(Theme.dim)
-                } else {
-                    ledgerRow(.reclaimable, "Safe to clean inside Docker's disk", balance.insideDocker)
-                }
-            }
-            if balance.review > 0 {
-                ledgerRow(.review, "To review", balance.review)
-            }
-            if let after = balance.after {
-                Theme.line.frame(height: 1).padding(.vertical, 3)
-                afterRow(after)
-            }
+            .foregroundStyle(Theme.dim)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(gigabytes(after)) after safe cleanup, \(machine.isLow(after) ? "below" : "at or above") your \(limit) GB limit")
         }
-        .padding(.top, 2)
-    }
-
-    /// With no verdict the dot's place stays empty, so the label lines up with the rows above it.
-    private func ledgerRow(_ verdict: Verdict?, _ label: String, _ bytes: Int64) -> some View {
-        HStack(spacing: 8) {
-            if let verdict { Dot(verdict: verdict) } else { Color.clear.frame(width: 7, height: 7) }
-            Text(label)
-            Spacer(minLength: 8)
-            Text(formatBytes(bytes)).font(.system(size: 13)).monospacedDigit()
+        if machine.isUnreachable && balance.safe > 0 {
+            Text("\(formatBytes(balance.safe)) safe at last scan").foregroundStyle(Theme.dim)
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Where Clean safe leaves this machine against its limit; shown only while it is under it now.
-    private func afterRow(_ after: Int64) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("After Clean safe").font(.system(size: 13, weight: .semibold))
-            Text("\(machine.isLow(after) ? "still under" : "above") your \(machine.alertBelowGB) GB limit")
-                .foregroundStyle(Theme.dim)
-            Spacer(minLength: 8)
-            Text(gigabytes(after)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
-        }
-        .foregroundStyle(machine.isCritical(after) ? Theme.red : machine.isLow(after) ? Theme.amber : .white)
-        .accessibilityElement(children: .combine)
     }
 
     /// What Clean safe will run, then how far it has got: one line per row, in the order they run, with
@@ -773,16 +766,26 @@ struct PopoverView: View {
     @ViewBuilder
     private var cleanSafeButton: some View {
         if canStartCleanSafe {
-            Button(cleanSafeTitle, action: startCleanSafe)
-                .buttonStyle(TextButtonStyle())
-                .foregroundStyle(cleansReview ? Theme.amber : Theme.green)
-                // ⇧⌘C, then Return: Clean safe without the pointer.
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .help("Lists what it will run first (⇧⌘C)")
-                .accessibilityHint("Lists the \(toClean.count) cleanups it will run\(onDevice), then asks. Shift-Command-C")
-                .accessibilityFocused($cleanSafeFocused)
-                .padding(.vertical, -5)
-                .padding(.trailing, -6)
+            Button(action: startCleanSafe) {
+                HStack {
+                    Text(cleansReview ? "Review cleanup · Safe + review" : "Review cleanup")
+                    Text("⇧⌘C").opacity(0.75).accessibilityHidden(true)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.graphite)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(cleansReview ? Theme.amber : Theme.green, in: RoundedRectangle(cornerRadius: 7))
+            }
+            .buttonStyle(.plain)
+            // ⇧⌘C, then Return: Clean safe without the pointer.
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .help("Lists what it will run first (⇧⌘C)")
+            .accessibilityHint("Lists the \(toClean.count) cleanups it will run\(onDevice), then asks. Shift-Command-C")
+            .accessibilityFocused($cleanSafeFocused)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            Theme.line.frame(height: 1)
         }
     }
 
@@ -852,80 +855,6 @@ struct PopoverView: View {
 
     // MARK: Devices
 
-    /// Past this many machines the tabs would be too narrow for free space, so the strip becomes a
-    /// picker: one line and a menu.
-    private static let tabLimit = 4
-
-    /// Tabs while every name fits its equal-width tab whole, else the picker, which shows the full name:
-    /// three hosts that truncate to the same "build…e.com" cannot be told apart.
-    @ViewBuilder
-    private var deviceStrip: some View {
-        if monitor.machines.count > Self.tabLimit {
-            devicePicker
-        } else {
-            ViewThatFits(in: .horizontal) {
-                deviceTabs
-                devicePicker
-            }
-        }
-    }
-
-    /// Equal-width cells whose ideal width is the widest cell times the count, so `ViewThatFits` takes the
-    /// tabs only when the widest label fits in a share of the row.
-    private struct EqualWidthRow: Layout {
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-            let ideal = (sizes.map(\.width).max() ?? 0) * CGFloat(subviews.count)
-            return CGSize(width: proposal.width ?? ideal, height: sizes.map(\.height).max() ?? 0)
-        }
-
-        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            let width = bounds.width / CGFloat(max(subviews.count, 1))
-            for (index, subview) in subviews.enumerated() {
-                subview.place(
-                    at: CGPoint(x: bounds.minX + width * CGFloat(index), y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
-            }
-        }
-    }
-
-    /// One cell per machine, each with its free space. ⌘1 to ⌘9 pick them in order.
-    private var deviceTabs: some View {
-        EqualWidthRow {
-            ForEach(Array(monitor.machines.enumerated()), id: \.element.id) { index, device in
-                let on = device.id == machine.id
-                Button {
-                    select(device)
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(device.name).font(.system(size: 12, weight: .semibold))
-                        Text(device.shortStatus).foregroundStyle(device.statusColor).monospacedDigit()
-                    }
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .font(.system(size: 12))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(on ? Theme.panel : .clear)
-                    .overlay(alignment: .bottom) {
-                        if on { Rectangle().fill(.white).frame(height: 1) }
-                    }
-                    .overlay(alignment: .leading) {
-                        if index > 0 { Theme.line.frame(width: 1) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(Self.shortcut(index))
-                .help(index < 9 ? "\(device.name), ⌘\(index + 1)" : device.name)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityLabel("\(device.name), \(device.statusInWords)")
-                .accessibilityHint(index < 9 ? "Command-\(index + 1)" : "")
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
     /// The machine shown, then what needs attention across all of them. Clicking opens a menu of every
     /// machine; ⌘1 to ⌘9 still pick them while it is closed.
     private var devicePicker: some View {
@@ -936,8 +865,8 @@ struct PopoverView: View {
                 pickerLine(withCount: false)
             }
             .font(.system(size: 12))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -965,6 +894,7 @@ struct PopoverView: View {
     private func pickerLine(withCount: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: machine.host == nil ? "laptopcomputer" : "server.rack")
                 Text(machine.name).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.dim)
             }
@@ -1041,11 +971,13 @@ struct PopoverView: View {
     private func select(_ device: Machine) {
         guard device.id != monitor.selectedID else { return }
         monitor.selectedID = device.id
+        keyboardRow = nil
         hovered = nil
         lastIndex = nil
         confirming = nil
         confirmingSafe = false
         entryHeights.removeAll()
+        disclosed = []
         expanded = []
         showingKept = []
     }
@@ -1075,9 +1007,45 @@ struct PopoverView: View {
     /// In `Machine.sectionOrder`: most safe to clean first, Docker last, held still while cleaning.
     private func sections(_ report: Report) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(machine.sectionOrder(report), id: \.self) { category in
-                section(report, category, report.total(.reclaimable, in: category) + report.total(.review, in: category))
+            let pending = machine.safeReport
+            let count = machine.safeToClean.count
+            HStack {
+                Text(count == 0 ? "FINDINGS" : "SAFE TO CLEAN")
+                Spacer()
+                if count > 0 { Text("\(count) \(count == 1 ? "ITEM" : "ITEMS")") }
             }
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .tracking(1)
+            .foregroundStyle(Theme.dim)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            ForEach(machine.sectionOrder(report), id: \.self) { category in
+                let id = Self.categoryID(category)
+                let isOpen = disclosed.contains(category)
+                Button {
+                    toggleCategory(category)
+                } label: {
+                    CategorySummary(
+                        category: category, bytes: pending?.total(.reclaimable, in: category) ?? 0,
+                        review: report.total(.review, in: category), dockerInVM: machine.dockerInVM, isOpen: isOpen)
+                }
+                .buttonStyle(.plain)
+                .keyboardStop(id, hovered: hovered, keyboard: keyboardRow)
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                if isOpen { section(report, category) }
+            }
+        }
+    }
+
+    private static func categoryID(_ category: HoarderCore.Category) -> String { "category-\(category.rawValue)" }
+
+    private func toggleCategory(_ category: HoarderCore.Category) {
+        if !disclosed.insert(category).inserted { disclosed.remove(category) }
+        confirming = nil
+        if keyboardRow != Self.categoryID(category) {
+            keyboardRow = nil
+            hovered = nil
+            lastIndex = nil
         }
     }
 
@@ -1121,29 +1089,19 @@ struct PopoverView: View {
 
     /// Every stop on screen, top to bottom, for the arrow keys.
     private func rowsOnScreen(_ report: Report) -> [String] {
-        machine.sectionOrder(report).flatMap { rows(report, $0).keyOrder }
+        machine.sectionOrder(report).flatMap { category in
+            [Self.categoryID(category)] + (disclosed.contains(category) ? rows(report, category).keyOrder : [])
+        }
     }
 
     @ViewBuilder
-    private func section(_ report: Report, _ category: HoarderCore.Category, _ bytes: Int64) -> some View {
+    private func section(_ report: Report, _ category: HoarderCore.Category) -> some View {
         let shown = rows(report, category)
         let actionable = shown.actionable, kept = shown.kept
         let isExpanded = expanded.contains(category)
         let hidden = actionable.dropFirst(Self.visibleRows)
         let hiddenBytes = hidden.reduce(0) { $0 + $1.bytes }
         let moreLabel = "\(isExpanded ? "Hide " : "")\(hidden.count) more"
-
-        HStack {
-            Text(category.label).font(.system(size: 13, weight: .semibold))
-            Spacer()
-            if bytes > 0 {
-                Text(formatBytes(bytes)).foregroundStyle(Theme.dim).monospacedDigit()
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
-        .padding(.bottom, 3)
-        .accessibilityAddTraits(.isHeader)
 
         ForEach(shown.visible) { row($0) }
 
@@ -1283,6 +1241,7 @@ struct PopoverView: View {
         guard let report = machine.report, let id = machine.lastFailedID,
             let finding = report.findings.first(where: { $0.id == id })
         else { return }
+        disclosed.insert(finding.category)
         let section = rows(report, finding.category)
         if !(section.visible + section.revealed + section.keptShown).contains(where: { $0.id == id }) {
             if section.actionable.contains(where: { $0.id == id }) {
@@ -1330,6 +1289,10 @@ struct PopoverView: View {
     private func openHighlighted() -> KeyPress.Result {
         guard confirming == nil, !confirmingSafe, let id = hovered, let report = machine.report else { return .ignored }
         for category in HoarderCore.Category.allCases {
+            if id == Self.categoryID(category) {
+                toggleCategory(category)
+                return .handled
+            }
             if id == Self.moreID(category) {
                 toggleMore(category, in: rows(report, category).actionable)
                 return .handled
@@ -1406,8 +1369,11 @@ struct PopoverView: View {
             .lineLimit(1)
             .padding(.leading, 6)
             Spacer(minLength: 8)
+            if let review = balance?.review, review > 0 {
+                Text("\(formatBytes(review)) to review").foregroundStyle(Theme.dim)
+            }
             if canSnooze {
-                Button("Snooze 1 day", action: snooze)
+                Button(action: snooze) { Image(systemName: "bell.slash") }
                     .keyboardShortcut("s")
                     .help("Snooze the low-disk alert for 1 day (⌘S)")
                     .accessibilityLabel("Snooze low-disk alert for 1 day")
@@ -1415,7 +1381,8 @@ struct PopoverView: View {
             }
             // "Scanning" takes Rescan's slot, so nothing slides under the cursor.
             ZStack {
-                Button("Rescan", action: rescan)
+                Button(action: rescan) { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Rescan")
                     .keyboardShortcut("r")
                     .help("Rescan (⌘R)")
                     .opacity(machine.scanning ? 0 : 1)
@@ -1460,8 +1427,8 @@ struct PopoverView: View {
         }
         .buttonStyle(TextButtonStyle())
         .font(.system(size: 12))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
     }
 
     private static func snoozedLine(until date: Date) -> String {

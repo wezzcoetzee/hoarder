@@ -29,7 +29,7 @@ What a generic disk cleaner cannot truthfully claim:
 
 - Lives in the menu bar. The label shows free space and turns amber below `alertBelowGB`; one notification per dip, Snooze silences for a day.
 - Free space is checked every minute; a full scan runs on an interval (default 60 min) and takes about 45s, mostly `du` over node_modules.
-- Popover: a device strip on top (⌘1 to ⌘9), a summary of safe and review totals with Clean safe, then sections (Caches, Worktrees, node_modules, Docker) of rows. Click a row to see its command, then Run. Kept rows can be force-cleaned behind a red warning.
+- Popover: a machine picker (⌘1 to ⌘9), a segmented free-space projection, Review cleanup and expandable sections (Caches, Worktrees, node_modules, Docker) of rows. Click a row to see its command, then Run. Kept rows can be force-cleaned behind a red warning.
 - Settings window: General (open at login, scan interval, config file), In use (the rules that make a row in use, each set to In use, Review or, for caches, Safe) and one page per machine (limit, project folders, Test connection, Remove). Saves to `~/.config/hoarder/config.json`, writing only non-defaults; goes read-only while the file does not parse.
 - Remote devices are reached with `ssh -o BatchMode=yes`; unreachable devices show a reason and its fix.
 - Setup can be driven by a coding agent via `.claude/skills/setup-hoarder`.
