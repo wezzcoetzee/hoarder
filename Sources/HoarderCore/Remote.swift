@@ -54,12 +54,9 @@ public actor Remote {
 
     private static let releases = "https://github.com/wezzcoetzee/hoarder/releases/download"
     /// Reuse one SSH connection per host across per-minute free-space checks, scans and cleanups.
-    private static let controlPath: String = {
-        let temp = FileManager.default.temporaryDirectory.path
-        // Unix domain sockets are capped at 104 bytes on macOS; `%C` expands to a 40-char hash.
-        if temp.utf8.count < 58 { return (temp as NSString).appendingPathComponent("h-%C") }
-        return "/tmp/hoarder-\(ProcessInfo.processInfo.userName)-%C"
-    }()
+    /// In `/tmp` because macOS caps socket paths at 104 bytes: its per-user temporary folder leaves no room
+    /// for the 40 characters of `%C` plus the 17-character suffix SSH adds while it creates the socket.
+    private static let controlPath = "/tmp/hoarder-\(getuid())-%C"
     /// Never prompt: a background scan has no one to answer a password or host key question.
     private static let sshOptions = [
         "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
