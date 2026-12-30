@@ -28,7 +28,7 @@ flowchart LR
   App -->|"reads and writes"| Config
   App -->|"keeps alert state"| Defaults
   App -->|"lists peers to add"| Tailscale
-  App -->|"ssh: install, scan, free space, clean"| CLI
+  App -->|"ssh: install, scan, free space, clean"| device
   CLI -->|"scan"| DeviceCore
   CLI -->|"reads"| DeviceConfig
   CLI -.->|"Linux binary downloaded from"| Releases
@@ -85,7 +85,7 @@ sequenceDiagram
 |---|---|
 | Scanners only read. Disk space is reclaimed only by a finding's `cleanup` command, run after the user confirms. | Data goes without consent. |
 | A config rule that guards data (changes, a lock, a volume's contents) goes through `Verdict.guarded`, and a cache with no command is never reclaimable. | Clean safe runs a command that loses work, or counts space it cannot free. |
-| A command that loses data carries a `warning`, which keeps it out of Clean safe. | A batch deletes data the user never saw named. |
+| A command that loses data carries a `warning`, which keeps a review row out of Clean safe. It does not keep out a reclaimable one, and `InUseRules.caches` can set a cache with a warning (agent transcripts) to reclaimable. | A batch deletes data whose warning the user never saw. |
 | A clean worktree is removed without `--force`. | A worktree an agent changed since the scan is deleted instead of refused. |
 | Clean safe runs one row at a time, and only while the row's verdict, command and warning match what was listed. | A worktree races its own `node_modules`, or a command nobody saw runs. |
 | `find` and `git` output that becomes a path is NUL-separated where the tool allows it, and paths are shell-quoted. | A newline or space in a name aims `rm -rf` at the wrong folder. |

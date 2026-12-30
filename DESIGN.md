@@ -188,7 +188,7 @@ Settings rows put a grey label in a 150pt right-aligned column and the control o
 
 ## Elevation & Depth
 
-Flat. Nothing in the popover or Settings casts a shadow, and there are no gradients or blur. Depth is tonal: black at rest, `hover-wash` under the pointer, `open-panel` for the row that is open or the tab that is selected. Regions are separated by 1px `rule-line` dividers. The window chrome itself (the popover shape, the Settings window) is the system's.
+Flat. Nothing in the popover or Settings casts a shadow, and there are no gradients or blur. Depth is tonal: graphite (black in Settings) at rest, `hover-wash` under the pointer, `open-panel` for the row that is open or the tab that is selected. Regions are separated by 1px `rule-line` dividers. The window chrome itself (the popover shape, the Settings window) is the system's.
 
 ### Named Rules
 Use graphite, hover wash and open panel to distinguish the resting, hovered and expanded states.

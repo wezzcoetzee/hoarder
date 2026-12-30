@@ -88,7 +88,7 @@ That also writes the menu bar label to `/tmp/popover-menubar.png`. Pass `none` i
   "settings": "homeserver" }
 ```
 
-`settings` renders the Settings window instead of the popover: `general`, `local` for This Mac, or a device's host.
+`settings` renders the Settings window instead of the popover: `general`, `inUse`, `local` for This Mac, or a device's host.
 
 ## Screenshots
 
@@ -108,7 +108,7 @@ The README images come from `scripts/screenshots/report.json`, a made-up report,
 
 Worktree rules come from the `worktree-cleanup` skill: orphan, then hold (dirty, locked, under 14 days), then merged, then stale. A worktree's age is the later of its branch tip and its own HEAD changing, so one made today from an old main is active, not merged and old.
 
-What counts as in use is set in Settings, In use: uncommitted changes and locks (In use or Review), how long a worktree or node_modules stays active, untracked files that are not changes (`.DS_Store` by default; such a worktree's command deletes them by name before a plain `git worktree remove`, so anything else that appeared still stops it), mounted and registry Docker volumes, a live builder's cache, and each cache's verdict. A rule that guards data never goes past Review, so Clean safe can never run a command that loses work.
+What counts as in use is set in Settings, In use: uncommitted changes and locks (In use or Review), how long a worktree or node_modules stays active, untracked files that are not changes (`.DS_Store` by default; such a worktree's command deletes them by name before a plain `git worktree remove`, so anything else that appeared still stops it), mounted and registry Docker volumes, a live builder's cache, and each cache's verdict. A rule that guards data never goes past Review, so it can never put a command that loses work into Clean safe. A cache's verdict has no such limit: agent transcripts set to Safe join Clean safe, red warning and all.
 
 <img src="docs/screenshots/in-use.png" alt="Settings, In use page: worktree, node_modules, Docker and cache rules, each set to In use, Review or Safe" width="560">
 
