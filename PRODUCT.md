@@ -1,12 +1,10 @@
 # Product
 
-<!-- impeccable:product-schema 1 -->
-
 ## Platform
 
 macos
 
-Native SwiftUI menu bar app (macOS 14+, `LSUIElement`, no Dock icon): a popover from the menu bar label and a Settings window. Impeccable has no dedicated macOS reference; treat it as native and follow macOS conventions (menu bar extras, popovers, keyboard shortcuts, system materials and controls), not web patterns. The `hoarder` CLI also builds on Linux, but only as the agent the app runs on remote devices; it has no UI of its own beyond text and JSON output.
+Native SwiftUI menu bar app (macOS 14+, `LSUIElement`, no Dock icon): a popover from the menu bar label and a Settings window. Follow macOS conventions (menu bar extras, popovers, keyboard shortcuts, system materials and controls), not web patterns. The `hoarder` CLI also builds on Linux, but only as the agent the app runs on remote devices; it has no UI of its own beyond text and JSON output.
 
 ## Users
 
